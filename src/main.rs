@@ -31,6 +31,7 @@ Usage:
                # set the authoritative session dimensions
   pterm list   [prefix]
   pterm kill   <session-name>
+  pterm kill-exact <session-name>
   pterm redraw <session-name>   # redraw terminal (resend snapshot)
   pterm dump   <session-name>   # print diagnostic state dump as JSON
   pterm snapshot-text <session-name>
@@ -45,6 +46,7 @@ Session names may contain '/' for hierarchical sessions:
   pterm new    parent
   pterm new    parent/child
   pterm kill   parent          # kills parent and all children
+  pterm kill-exact parent  # kills only parent
 
 Environment:
   PTERM_SOCKET_DIR   Override socket directory
@@ -183,6 +185,27 @@ fn cmd_list(args: &[String]) -> io::Result<()> {
     for name in sessions {
         println!("{}", name);
     }
+    Ok(())
+}
+
+fn cmd_kill_exact(args: &[String]) -> io::Result<()> {
+    let [name] = args else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: pterm kill-exact <session-name>",
+        ));
+    };
+    let socket = session_socket_path(name)?;
+    if !std::fs::symlink_metadata(&socket)?.file_type().is_socket() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "session socket not found",
+        ));
+    }
+    // Only unlink the selected daemon's socket. Its directory can contain
+    // active descendants, including sessions created concurrently.
+    std::fs::remove_file(socket)?;
+    println!("Session '{}' killed", name);
     Ok(())
 }
 
@@ -527,6 +550,7 @@ fn main() {
         "open" => cmd_open(&args[2..]),
         "list" | "ls" => cmd_list(&args[2..]),
         "kill" => cmd_kill(&args[2..]),
+        "kill-exact" => cmd_kill_exact(&args[2..]),
         "redraw" => cmd_redraw(&args[2..]),
         "resize" => cmd_resize(&args[2..]),
         "dump" => cmd_query(

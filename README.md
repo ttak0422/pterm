@@ -52,6 +52,7 @@ Session directories below the socket root must not be symbolic links.
 pterm new parent
 pterm new parent/child
 pterm kill parent          # kills parent and parent/child
+pterm kill-exact parent    # kills only parent, leaving parent/child running
 ```
 
 ## Neovim Usage
@@ -67,7 +68,7 @@ pterm kill parent          # kills parent and parent/child
 
 `pterm` opens a terminal buffer backed by `jobstart({ "pterm", "attach", <name> }, { term = true })`.
 
-The Lua module also exports functions for programmatic use: `open`, `attach`, `detach`, `list`, `kill`, `redraw`, `dump`.
+The Lua module also exports functions for programmatic use: `open`, `attach`, `detach`, `list`, `kill`, `kill_exact`, `redraw`, `dump`.
 
 ### Shared-session window size
 
