@@ -337,6 +337,46 @@ fn session_paths_reject_traversal_and_symlinks_before_deleting() {
 }
 
 #[test]
+fn kill_exact_preserves_descendants_and_never_kills_a_namespace() {
+    let dir = TestDir::new();
+    let root = dir.0.join("sessions");
+    for name in ["parent/child", "parent/child/grandchild", "parent-other"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let _sockets: Vec<_> = [
+        "parent",
+        "parent/child",
+        "parent/child/grandchild",
+        "parent-other",
+    ]
+    .iter()
+    .map(|name| UnixListener::bind(root.join(name).join("socket")).unwrap())
+    .collect();
+    let kill_parent = || {
+        dir.command()
+            .args(["kill-exact", "parent"])
+            .output()
+            .unwrap()
+    };
+    assert!(kill_parent().status.success());
+    assert!(
+        !kill_parent().status.success(),
+        "namespace is not a session"
+    );
+    let list = dir.command().arg("list").output().unwrap();
+    assert!(list.status.success());
+    assert_eq!(
+        list.stdout,
+        b"parent-other\nparent/child\nparent/child/grandchild\n"
+    );
+
+    let non_socket = root.join("parent/socket");
+    std::fs::write(&non_socket, "not a socket").unwrap();
+    assert!(!kill_parent().status.success());
+    assert_eq!(std::fs::read_to_string(non_socket).unwrap(), "not a socket");
+}
+
+#[test]
 fn list_includes_the_prefix_session_and_skips_directory_symlinks() {
     let dir = TestDir::new();
     let root = dir.0.join("sessions");

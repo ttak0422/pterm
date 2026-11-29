@@ -445,15 +445,17 @@ function M.is_connected(session_name)
 	return connections[session_name] ~= nil
 end
 
---- Kill a session.
-function M.kill(session_name)
+local function kill_session(session_name, exact)
 	if not session_name then
 		vim.notify("Session name required", vim.log.levels.ERROR)
-		return
+		return false
 	end
 
 	local bin = find_binary()
-	local result = vim.system({ bin, "kill", session_name }, { text = true, env = command_env() }):wait()
+	-- A separate subcommand fails closed with older daemons that accept
+	-- extra arguments to recursive kill.
+	local argv = { bin, exact and "kill-exact" or "kill", session_name }
+	local result = vim.system(argv, { text = true, env = command_env() }):wait()
 	if result.code ~= 0 then
 		vim.notify(
 			"Failed to kill session '"
@@ -462,10 +464,21 @@ function M.kill(session_name)
 				.. vim.trim((result.stderr or "") .. (result.stdout or "")),
 			vim.log.levels.ERROR
 		)
-		return
+		return false
 	end
 	M.detach(session_name)
 	vim.notify("Killed session: " .. session_name, vim.log.levels.INFO)
+	return true
+end
+
+--- Kill a session and its descendants.
+function M.kill(session_name)
+	kill_session(session_name, false)
+end
+
+--- Kill only the named session, preserving descendants.
+function M.kill_exact(session_name)
+	return kill_session(session_name, true)
 end
 
 local function augroup_name(buf)
