@@ -8,6 +8,7 @@ on:
 
 jobs:
   build:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -26,9 +27,15 @@ jobs:
         run: nix build
 
       - name: Check with Nix
+        timeout-minutes: 10
         run: nix flake check -L --keep-going
 
+      - name: Test Unix socket integration
+        timeout-minutes: 5
+        run: nix develop .#integration -c bash tests/run-integration.sh
+
   build-darwin:
+    timeout-minutes: 20
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -50,4 +57,9 @@ jobs:
         run: nix build
 
       - name: Check with Nix
+        timeout-minutes: 10
         run: nix flake check -L --keep-going
+
+      - name: Test Unix socket integration
+        timeout-minutes: 5
+        run: nix develop .#integration -c bash tests/run-integration.sh

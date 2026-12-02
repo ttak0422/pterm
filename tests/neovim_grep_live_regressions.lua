@@ -1,4 +1,4 @@
--- Real daemon + real Telescope test, also run by the Nix integration check.
+-- Real daemon + real Telescope test, also run by tests/run-integration.sh.
 -- For manual runs, build target/release/pterm first.
 -- PTERM_TELESCOPE_RTP and PTERM_PLENARY_RTP must point to disposable checkouts.
 vim.opt.runtimepath:prepend(vim.fn.getcwd())

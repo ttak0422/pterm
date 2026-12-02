@@ -111,34 +111,21 @@
             cargo-check = buildPackage { mode = "check"; };
             cargo-test = buildPackage {
               doCheck = true;
-              cargoTestOptions = opts: opts ++ [ "--workspace" ];
+              # Socket integration tests need the real runtime filesystem.
+              cargoTestOptions =
+                opts:
+                opts
+                ++ [
+                  "--workspace"
+                  "--lib"
+                  "--bins"
+                ];
             };
             clippy = buildPackage { mode = "clippy"; };
-            neovim-grep-live =
-              pkgs.runCommand "pterm-neovim-grep-live"
-                {
-                  nativeBuildInputs = [
-                    neovimPackage
-                    pterm-daemon
-                  ];
-                }
-                ''
-                  export XDG_CONFIG_HOME="$TMPDIR/config"
-                  export XDG_DATA_HOME="$TMPDIR/data"
-                  export XDG_STATE_HOME="$TMPDIR/state"
-                  export XDG_CACHE_HOME="$TMPDIR/cache"
-                  export NVIM_LOG_FILE="$TMPDIR/nvim.log"
-                  export PTERM_TELESCOPE_RTP=${pkgs.vimPlugins.telescope-nvim}
-                  export PTERM_PLENARY_RTP=${pkgs.vimPlugins.plenary-nvim}
-                  cd ${./.}
-                  nvim --headless -u NONE -i NONE -l tests/neovim_grep_live_regressions.lua
-                  touch "$out"
-                '';
             neovim =
               pkgs.runCommand "pterm-neovim-regressions"
                 {
-                  # Preserve the existing mocked plugin suite in CI. Real
-                  # Neovim/PTY/tig fixtures remain opt-in development tests.
+                  # Real Neovim grep runs in the integration shell below.
                   nativeBuildInputs = [ neovimPackage ];
                 }
                 ''
@@ -160,6 +147,24 @@
           packages = {
             default = pterm;
             inherit pterm pterm-daemon;
+          };
+
+          # Linux Nix sandbox namespaces can expose the synthetic / as an
+          # unmapped UID. Test real socket ownership under the runner instead,
+          # without changing pterm's checks or disabling Nix's build sandbox.
+          devShells.integration = pkgs.mkShell {
+            inputsFrom = [ pterm-daemon ];
+            packages = [
+              pkgs.cargo
+              pkgs.rustc
+              pkgs.coreutils
+              neovimPackage
+              pterm-daemon
+            ];
+            PTERM_CARGO_VENDOR = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+            PTERM_REPO_SOURCE = toString ./.;
+            PTERM_TELESCOPE_RTP = pkgs.vimPlugins.telescope-nvim;
+            PTERM_PLENARY_RTP = pkgs.vimPlugins.plenary-nvim;
           };
 
           devShells.default = pkgs.mkShell {

@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
-use std::os::unix::fs::{symlink, PermissionsExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,10 @@ impl TestDir {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir(&path).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
         Self(path)
     }
 
@@ -31,6 +34,79 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn accept_child(listener: &UnixListener, child: &mut Child) -> Result<UnixStream, String> {
+    let accept = || -> std::io::Result<UnixStream> {
+        listener.set_nonblocking(true)?;
+        // A read timeout on the stream cannot bound the preceding accept().
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false)?;
+                    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+                    return Ok(stream);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) => return Err(err),
+            }
+            if let Some(status) = child.try_wait()? {
+                return Err(std::io::Error::other(format!(
+                    "child exited before connecting: {status}"
+                )));
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "child did not connect within 5 seconds",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    match accept() {
+        Ok(stream) => Ok(stream),
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let mut stderr = Vec::new();
+            if let Some(pipe) = child.stderr.take() {
+                // Do not wait for EOF from any process that inherited stderr.
+                use std::os::fd::AsRawFd;
+                let fd = pipe.as_raw_fd();
+                unsafe {
+                    let flags = nix::libc::fcntl(fd, nix::libc::F_GETFL);
+                    if flags >= 0
+                        && nix::libc::fcntl(fd, nix::libc::F_SETFL, flags | nix::libc::O_NONBLOCK)
+                            >= 0
+                    {
+                        let _ = pipe.take(8192).read_to_end(&mut stderr);
+                    }
+                }
+            }
+            Err(format!(
+                "{err}; stderr: {}",
+                String::from_utf8_lossy(&stderr)
+            ))
+        }
+    }
+}
+
+#[test]
+fn accept_child_reports_early_exit() {
+    let dir = TestDir::new();
+    let listener = UnixListener::bind(dir.0.join("socket")).unwrap();
+    let mut child = Command::new("sh")
+        .args(["-c", "echo fixture-startup-failure >&2; exit 23"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let error = accept_child(&listener, &mut child).unwrap_err();
+    assert!(error.contains("exited before connecting"), "{error}");
+    assert!(error.contains("fixture-startup-failure"), "{error}");
 }
 
 #[test]
@@ -49,12 +125,12 @@ fn full_text_ansi_requests_styles_and_accepts_legacy_plain_responses() {
         if ansi {
             command.arg("--ansi");
         }
-        let child = command
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_child(&listener, &mut child).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -96,7 +172,7 @@ fn bridge_and_query_reject_oversized_response_headers_without_payload() {
             .spawn()
             .unwrap();
         let _stdin = child.stdin.take().unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_child(&listener, &mut child).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -141,7 +217,7 @@ fn bridge_preserves_fragmented_history_before_snapshot_and_exit() {
         .spawn()
         .unwrap();
     let _stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     let history = vec![b'h'; 128 * 1024];
     let expected = history.clone();
     let daemon = std::thread::spawn(move || {
@@ -189,7 +265,7 @@ fn managed_bridge_ignores_raw_frames_sent_before_hello_ack() {
         .spawn()
         .unwrap();
     let _stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -244,7 +320,7 @@ fn managed_bridge_bounds_hello_ack_wait_for_an_old_daemon() {
         .spawn()
         .unwrap();
     let _stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     stream
         .write_all(&pterm_proto::encode(
             pterm_proto::server::STATE_SYNC,
@@ -425,7 +501,7 @@ fn bridge_delivers_buffered_output_and_exit_before_socket_eof() {
         .spawn()
         .unwrap();
     let _stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -471,7 +547,7 @@ fn bridge_preserves_input_frames_until_daemon_resumes_reading() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     let receive_buffer: libc::c_int = 4096;
     assert_eq!(
         unsafe {
@@ -567,8 +643,8 @@ fn bridge_keeps_input_and_resize_responsive_with_stopped_stdout() {
         } else {
             command.stdin(Stdio::piped());
         }
-        let mut child = ChildGuard(command.stderr(Stdio::null()).spawn().unwrap());
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut child = ChildGuard(command.stderr(Stdio::piped()).spawn().unwrap());
+        let mut stream = accept_child(&listener, &mut child.0).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -729,11 +805,11 @@ fn bridge_writes_regular_file_stdout_and_restores_flags() {
         .args(["attach", "file"])
         .stdin(Stdio::piped())
         .stdout(Stdio::from(output.try_clone().unwrap()))
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let _stdin = child.stdin.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -940,11 +1016,12 @@ fn bridge_flushes_unterminated_synchronized_output_without_blocking_input() {
         .args(["attach", "sync-timeout"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = accept_child(&listener, &mut child).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
