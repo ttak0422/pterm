@@ -14,7 +14,6 @@ use nix::sys::termios;
 use pterm_proto as proto;
 use std::io::{self, IsTerminal, Read};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -304,7 +303,7 @@ pub fn run(
         libc::sigaction(libc::SIGWINCH, &sa, std::ptr::null_mut());
     }
 
-    let mut socket = UnixStream::connect(socket_path)?;
+    let mut socket = crate::socket_auth::connect(socket_path)?;
     socket.set_nonblocking(true)?;
     let _stdin_flags = NonblockingGuard::enter(stdin.as_fd())?;
     let _stdout_flags = NonblockingGuard::enter(stdout.as_fd())?;

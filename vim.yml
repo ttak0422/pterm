@@ -174,6 +174,9 @@ globals:
     args: [{ type: string }, { type: function, required: false }]
   vim.uv.fs_scandir_next:
     args: [{ type: any }]
+  vim.uv.fs_lstat:
+    args:
+      - type: string
   vim.uv.fs_stat:
     args: [{ type: string }, { type: function, required: false }]
   vim.uv.new_timer:

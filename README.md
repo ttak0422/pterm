@@ -47,6 +47,12 @@ pterm kill mysession
 Session names may contain `/` for hierarchical sessions. Killing a parent session also kills all children.
 Names must be relative, with no empty, `.`, `..`, `socket`, or `cwd` components.
 Session directories below the socket root must not be symbolic links.
+pterm creates its socket and session directories privately. On Linux and macOS,
+only peers with the same user ID can use a session. If you set
+`PTERM_SOCKET_DIR`, use a directory you own under a trusted parent, not a
+group-writable directory. Use a separate directory and fresh sessions rather
+than moving the sockets of running sessions. Programs running as your user are
+inside this trust boundary.
 
 ```sh
 pterm new parent

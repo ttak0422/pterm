@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -277,6 +277,21 @@ fn managed_bridge_bounds_hello_ack_wait_for_an_old_daemon() {
         "legacy bytes leaked: {:?}",
         output
     );
+}
+
+#[test]
+fn refuses_insecure_socket_directories_before_starting_a_session() {
+    let dir = TestDir::new();
+    let root = dir.0.join("sessions");
+    std::fs::create_dir(&root).unwrap();
+    for directory in [&root, &dir.0] {
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let output = dir.command().args(["new", "private"]).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unsafe pterm socket directory"));
+        assert!(!root.join("private").exists());
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 #[test]

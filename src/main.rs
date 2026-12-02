@@ -5,10 +5,12 @@ mod paths;
 mod pty;
 mod server;
 mod session;
+mod socket_auth;
 mod synchronized_output;
 
 use crate::paths::{
-    find_sessions, session_dir, session_socket_path, socket_dir, CWD_FILENAME, SOCKET_FILENAME,
+    checked_socket_root, find_sessions, session_dir, session_socket_path, socket_dir, write_cwd,
+    CWD_FILENAME, SOCKET_FILENAME,
 };
 use server::Server;
 use session::Session;
@@ -85,39 +87,20 @@ fn cmd_new(args: &[String], quiet: bool) -> io::Result<()> {
         cmd_args.push(shell);
     }
 
-    let sess_dir = session_dir(&session_name)?;
+    let sess_dir = session_dir(&session_name, true)?;
     let sock_path = sess_dir.join(SOCKET_FILENAME);
-
-    // Clean up stale socket file from pre-hierarchy daemon layout.
-    // Old daemons created the socket directly at `<socket_dir>/<name>` instead
-    // of `<socket_dir>/<name>/socket`. Remove it so we can create the directory.
-    if sess_dir.exists() && !sess_dir.is_dir() {
-        let meta = std::fs::symlink_metadata(&sess_dir)?;
-        if meta.file_type().is_socket() {
-            std::fs::remove_file(&sess_dir)?;
-        } else {
-            eprintln!(
-                "Error: '{}' exists and is not a directory",
-                sess_dir.display()
-            );
-            std::process::exit(1);
-        }
-    }
 
     if sock_path.exists() {
         eprintln!("Error: session '{}' already exists", session_name);
         std::process::exit(1);
     }
 
-    // Create session directory (including parent directories for hierarchical names)
-    std::fs::create_dir_all(&sess_dir)?;
-
     // Record the initial working directory so clients can show which directory
     // a session belongs to (e.g. distinguishing git worktrees that share names).
     // The daemon refreshes this as the shell changes directory.
     if let Ok(cwd) = std::env::current_dir() {
         if let Some(cwd) = cwd.to_str() {
-            let _ = std::fs::write(sess_dir.join(CWD_FILENAME), cwd.as_bytes());
+            let _ = write_cwd(&sess_dir.join(CWD_FILENAME), cwd);
         }
     }
 
@@ -171,13 +154,12 @@ fn cmd_new(args: &[String], quiet: bool) -> io::Result<()> {
 }
 
 fn cmd_list(args: &[String]) -> io::Result<()> {
-    let sock_dir = socket_dir();
     let prefix = args.first().map(|s| s.as_str()).unwrap_or("");
 
     let search_dir = if prefix.is_empty() {
-        sock_dir
+        checked_socket_root(false)?
     } else {
-        session_dir(prefix)?
+        session_dir(prefix, false)?
     };
 
     let mut sessions = find_sessions(&search_dir, prefix)?;
@@ -215,7 +197,7 @@ fn cmd_kill(args: &[String]) -> io::Result<()> {
         std::process::exit(1);
     });
 
-    let sess_dir = session_dir(name)?;
+    let sess_dir = session_dir(name, false)?;
 
     if !sess_dir.exists() {
         eprintln!("Error: session '{}' not found", name);
@@ -227,7 +209,7 @@ fn cmd_kill(args: &[String]) -> io::Result<()> {
     std::fs::remove_dir_all(&sess_dir)?;
 
     // Try to clean up empty parent directories
-    let sock_root = socket_dir();
+    let sock_root = checked_socket_root(false)?;
     let mut parent = sess_dir.parent();
     while let Some(p) = parent {
         if p == sock_root {
@@ -382,7 +364,7 @@ fn cmd_resize(args: &[String]) -> io::Result<()> {
     let socket_path = session_socket_path(&options.name)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut stream = loop {
-        match std::os::unix::net::UnixStream::connect(&socket_path) {
+        match socket_auth::connect(&socket_path) {
             Ok(stream) => break stream,
             Err(error)
                 if matches!(
@@ -429,7 +411,7 @@ fn cmd_redraw(args: &[String]) -> io::Result<()> {
         std::process::exit(1);
     }
 
-    let mut stream = std::os::unix::net::UnixStream::connect(&sock)?;
+    let mut stream = socket_auth::connect(&sock)?;
     let msg = pterm_proto::encode(pterm_proto::client::REDRAW, &[]);
     std::io::Write::write_all(&mut stream, &msg)?;
     Ok(())
@@ -506,7 +488,7 @@ fn cmd_query(args: &[String], request: u8, response: u8) -> io::Result<()> {
         std::process::exit(1);
     }
 
-    let mut stream = std::os::unix::net::UnixStream::connect(&sock)?;
+    let mut stream = socket_auth::connect(&sock)?;
     let flags = [pterm_proto::full_text_flags::ANSI];
     let options = if request == pterm_proto::client::FULL_TEXT
         && args.get(1).is_some_and(|arg| arg == "--ansi")
@@ -531,8 +513,11 @@ fn cmd_socket(args: &[String]) -> io::Result<()> {
         std::process::exit(1);
     });
 
-    let sock_path = session_socket_path(name)?;
-    println!("{}", sock_path.display());
+    session_socket_path(name)?;
+    println!(
+        "{}",
+        socket_dir().join(name).join(SOCKET_FILENAME).display()
+    );
     Ok(())
 }
 
