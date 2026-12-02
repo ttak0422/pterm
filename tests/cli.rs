@@ -37,7 +37,7 @@ impl Drop for TestDir {
 }
 
 fn accept_child(listener: &UnixListener, child: &mut Child) -> Result<UnixStream, String> {
-    let accept = || -> std::io::Result<UnixStream> {
+    let mut accept = || -> std::io::Result<UnixStream> {
         listener.set_nonblocking(true)?;
         // A read timeout on the stream cannot bound the preceding accept().
         let deadline = Instant::now() + Duration::from_secs(5);
