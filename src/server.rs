@@ -216,10 +216,6 @@ impl Server {
 
         let socket_path = session_dir.join("socket");
         let cwd_path = session_dir.join(crate::paths::CWD_FILENAME);
-        let last_cwd = std::fs::read_to_string(&cwd_path)
-            .ok()
-            .filter(|s| !s.is_empty());
-
         let mut listener = UnixListener::bind(&socket_path)?;
         let socket_metadata = std::fs::symlink_metadata(&socket_path)?;
 
@@ -250,7 +246,7 @@ impl Server {
             pending_pty_input: SendQueue::default(),
             exit_sent: false,
             cwd_path,
-            last_cwd,
+            last_cwd: None,
             last_cwd_refresh: Instant::now(),
             last_context_refresh: None,
         })
@@ -424,7 +420,7 @@ impl Server {
             self.last_cwd_refresh = Instant::now();
             if let Some(cwd) = &cwd {
                 if self.last_cwd.as_ref() != Some(cwd)
-                    && std::fs::write(&self.cwd_path, cwd.as_bytes()).is_ok()
+                    && crate::paths::write_cwd(&self.cwd_path, cwd).is_ok()
                 {
                     self.last_cwd = Some(cwd.clone());
                 }
@@ -484,6 +480,9 @@ impl Server {
         loop {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
+                    if crate::socket_auth::verify_peer(&stream).is_err() {
+                        continue;
+                    }
                     let id = self.next_client_id;
                     self.next_client_id += 1;
 

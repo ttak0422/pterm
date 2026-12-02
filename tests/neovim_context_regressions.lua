@@ -30,13 +30,15 @@ local workdir = root .. "/ spaces %# | tail "
 vim.fn.mkdir(socket_dir, "p")
 vim.fn.mkdir(workdir, "p")
 local socket = socket_dir .. "/socket"
-local fs_stat = vim.uv.fs_stat
+local fs_lstat = vim.uv.fs_lstat
+local same_owner = true
+local uid = vim.uv.os_get_passwd().uid
 -- selene: allow(incorrect_standard_library_use)
-vim.uv.fs_stat = function(path)
+vim.uv.fs_lstat = function(path)
 	if path == socket then
-		return { type = "socket" }
+		return { type = "socket", uid = same_owner and uid or uid + 1 }
 	end
-	return fs_stat(path)
+	return fs_lstat(path)
 end
 
 local real_context = require("pterm.context")
@@ -79,6 +81,11 @@ local function check()
 	assert(vim.fn.getcwd(vim.api.nvim_win_get_number(owner), 0) == workdir, "inactive owner cwd changed")
 	on_context(nil)
 	assert(pterm.buffer_context(buf) == nil, "context must clear on EOF")
+	on_context({ cwd = workdir, foreground = "tig" })
+	same_owner = false
+	on_context({ cwd = workdir, foreground = "tig" })
+	assert(closed, "metadata subscription stayed open after ownership changed")
+	assert(pterm.buffer_context(buf) == nil, "accepted metadata for another user's socket")
 	pterm.detach("session")
 	assert(closed, "metadata subscription leaked")
 	on_context({ cwd = workdir, foreground = "tig" })

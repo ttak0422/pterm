@@ -47,6 +47,12 @@ pterm kill mysession
 Session names may contain `/` for hierarchical sessions. Killing a parent session also kills all children.
 Names must be relative, with no empty, `.`, `..`, `socket`, or `cwd` components.
 Session directories below the socket root must not be symbolic links.
+pterm creates its socket and session directories privately. On Linux and macOS,
+only peers with the same user ID can use a session. If you set
+`PTERM_SOCKET_DIR`, use a directory you own under a trusted parent, not a
+group-writable directory. Use a separate directory and fresh sessions rather
+than moving the sockets of running sessions. Programs running as your user are
+inside this trust boundary.
 
 ```sh
 pterm new parent
@@ -242,25 +248,18 @@ Run the Lua linter from the repository root with the pinned Nix toolchain:
 ```sh
 nix develop -c selene lua tests/neovim_regressions.lua tests/neovim_resize_regressions.lua nix/apps/nvim
 nix flake check
+nix develop .#integration -c bash tests/run-integration.sh
 ```
 
 `vim.yml` defines the Neovim APIs used here, including argument checks. Extend it
 when adding API calls. Selene also runs in the pre-commit check; `nix flake check`
 includes that check and the mocked headless Neovim plugin regressions.
-The Rust checks include session/server and CLI integration tests using Unix
-sockets. The real Neovim/PTY and tig fixtures in
+The integration command runs the Rust CLI socket tests and the real Neovim
+Telescope grep test with disposable daemon sessions. CI runs both commands.
+The integration tests run outside the Nix build sandbox to exercise the host
+Unix socket ownership checks. The resize and tig fixtures in
 `tests/neovim_resize_regressions.lua` and `tests/neovim_tig_regressions.lua`
-are opt-in development tests and are not run by `nix flake check`.
-
-The grep jump regression tests use native terminal buffers with a mocked picker
-and daemon. `nix flake check` also runs `neovim-grep-live` with real Telescope,
-Plenary, and disposable daemon sessions. To run that integration test manually,
-build `target/release/pterm`, set `PTERM_TELESCOPE_RTP` and `PTERM_PLENARY_RTP` to
-plugin checkouts, then run:
-
-```sh
-nvim --headless -u NONE -i NONE -l tests/neovim_grep_live_regressions.lua
-```
+remain opt-in development tests.
 
 ## License
 

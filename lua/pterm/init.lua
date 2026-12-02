@@ -296,6 +296,26 @@ local function socket_path(session_name)
 	return socket_dir() .. "/" .. session_name .. "/socket"
 end
 
+local function owned_path(path, kind)
+	local user = vim.uv.os_get_passwd()
+	local stat = vim.uv.fs_lstat(path)
+	if user and stat and stat.type == kind and stat.uid == user.uid then
+		return stat
+	end
+end
+
+local function safe_session_name(name)
+	if type(name) ~= "string" or name == "" or name:find("%z") then
+		return false
+	end
+	for _, part in ipairs(vim.split(name, "/", { plain = true })) do
+		if part == "" or part == "." or part == ".." or part == "socket" or part == "cwd" then
+			return false
+		end
+	end
+	return true
+end
+
 --- Recursively scan the socket directory for active sessions (pure Lua).
 --- Mirrors the Rust `find_sessions()` logic without spawning a subprocess,
 --- which avoids instability when called during command-line completion.
@@ -313,7 +333,7 @@ local function scan_sessions(base, prefix)
 		if name ~= "socket" and typ == "directory" then
 			local full_name = prefix == "" and name or (prefix .. "/" .. name)
 			local child_dir = base .. "/" .. name
-			if vim.uv.fs_stat(child_dir .. "/socket") then
+			if owned_path(child_dir .. "/socket", "socket") then
 				table.insert(sessions, full_name)
 			end
 			local children = scan_sessions(child_dir, full_name)
@@ -335,17 +355,20 @@ end
 --- The daemon records this in `<socket_dir>/<name>/cwd` and refreshes it as the
 --- shell changes directory.
 function M.session_cwd(session_name)
-	if not session_name or session_name == "" then
+	if not safe_session_name(session_name) then
 		return nil
 	end
 	local path = socket_dir() .. "/" .. session_name .. "/cwd"
+	if not owned_path(path, "file") then
+		return nil
+	end
 	local fd = io.open(path, "r")
 	if not fd then
 		return nil
 	end
-	local content = fd:read("*a")
+	local content = fd:read(4097)
 	fd:close()
-	if not content then
+	if not content or #content > 4096 then
 		return nil
 	end
 	if content:sub(1, 1) ~= "/" or content:find("\0", 1, true) then
@@ -381,7 +404,7 @@ end
 
 local function subscribe_context(session_name, conn)
 	local fields = (M.config.sync_cwd and 1 or 0) + (M.config.track_foreground and 2 or 0)
-	if fields == 0 then
+	if fields == 0 or not safe_session_name(session_name) then
 		return
 	end
 	local path = socket_path(session_name)
@@ -390,7 +413,7 @@ local function subscribe_context(session_name, conn)
 			if connections[session_name] ~= conn then
 				return
 			end
-			local current = data and vim.uv.fs_stat(path)
+			local current = data and owned_path(path, "socket")
 			if data and (not current or current.dev ~= identity.dev or current.ino ~= identity.ino) then
 				conn.close_context()
 				data = nil
@@ -415,8 +438,8 @@ local function subscribe_context(session_name, conn)
 		if connections[session_name] ~= conn then
 			return
 		end
-		local stat = vim.uv.fs_stat(path)
-		if stat and stat.type == "socket" then
+		local stat = owned_path(path, "socket")
+		if stat then
 			connect(stat)
 		elseif attempts < 20 then
 			attempts = attempts + 1
