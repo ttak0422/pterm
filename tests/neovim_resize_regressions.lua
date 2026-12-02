@@ -73,7 +73,8 @@ done
 
 local function current_size()
 	local win = vim.api.nvim_get_current_win()
-	return vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff, vim.api.nvim_win_get_height(win)
+	local info = vim.fn.getwininfo(win)[1]
+	return vim.api.nvim_win_get_width(win) - info.textoff, info.height
 end
 
 local function daemon_size()
@@ -234,10 +235,14 @@ local function expect_alt_screen(buf)
 end
 
 local ok, err = xpcall(function()
+	vim.go.winbar = "Pterm"
 	pterm.open(session, { session, "sh", "-c", fixture, "resize-fixture", size_file, payload, tostring(history_lines) })
 	local buf = vim.api.nvim_get_current_buf()
 	local job = vim.api.nvim_get_option_value("channel", { buf = buf })
 	local first = vim.api.nvim_get_current_win()
+	assert(vim.fn.getwininfo(first)[1].winbar == 1, "fixture does not display a winbar")
+	expect_size()
+	vim.go.winbar = ""
 	expect_size()
 	vim.api.nvim_set_option_value("scrollback", 10000, { buf = buf })
 	vim.fn.chansend(job, "history\n")
@@ -277,8 +282,11 @@ local ok, err = xpcall(function()
 		expect_alt_screen(buf)
 	end
 	vim.cmd("split")
+	vim.wo.winbar = "Pterm"
 	vim.cmd("resize 9")
 	vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+	expect_alt_screen(buf)
+	vim.wo.winbar = ""
 	expect_alt_screen(buf)
 	vim.cmd("close")
 	expect_alt_screen(buf)
