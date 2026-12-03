@@ -207,8 +207,33 @@ local function expect_current_size(session)
 	local cols = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
 	assert(latest and latest.session == session, "focused session did not request a resize")
 	assert(latest.cols == cols, "resize did not use the active window's text width")
-	assert(latest.rows == vim.api.nvim_win_get_height(win), "resize did not use the active window's height")
+	assert(latest.rows == vim.fn.getwininfo(win)[1].height, "resize did not use the active window's text height")
 end
+
+check("winbar takes one row from the active terminal", function()
+	vim.go.winbar = "Pterm"
+	pterm.open("winbar-size")
+	local win = vim.api.nvim_get_current_win()
+	local info = vim.fn.getwininfo(win)[1]
+	assert(info.winbar == 1, "fixture does not display a winbar")
+	assert(tonumber(last_terminal_command[8]) == info.height, "initial size includes the winbar row")
+	expect_current_size("winbar-size")
+
+	vim.go.winbar = ""
+	expect_current_size("winbar-size")
+	vim.wo[win].winbar = "Pterm"
+	expect_current_size("winbar-size")
+
+	local count = #resize_requests
+	vim.wo[win].winbar = "Updated title"
+	settle_resizes()
+	assert(#resize_requests == count, "changing winbar text resized the terminal")
+
+	vim.wo[win].winbar = ""
+	expect_current_size("winbar-size")
+end)
+pterm.detach("winbar-size")
+settle_resizes()
 
 check("focus chooses the active window rather than an arbitrary mirror", function()
 	pterm.setup({ auto_redraw = false })
@@ -366,7 +391,7 @@ settle_resizes()
 vim.cmd("silent! only")
 
 local real_window_width = vim.api.nvim_win_get_width
-local real_window_height = vim.api.nvim_win_get_height
+local real_window_info = vim.fn.getwininfo
 check("large window sizes stay inside the daemon resource limits", function()
 	-- Headless 'columns'/'lines' changes need not resize the current window.
 	-- Exercise the dimension guard directly, independent of UI attachment.
@@ -375,8 +400,8 @@ check("large window sizes stay inside the daemon resource limits", function()
 		return 1000
 	end
 	-- selene: allow(incorrect_standard_library_use)
-	vim.api.nvim_win_get_height = function()
-		return 400
+	vim.fn.getwininfo = function()
+		return { { height = 400, textoff = 0 } }
 	end
 	pterm.open("large-size")
 	assert(tonumber(last_terminal_command[6]) == 512, "initial width exceeds the daemon maximum")
@@ -389,7 +414,7 @@ end)
 -- selene: allow(incorrect_standard_library_use)
 vim.api.nvim_win_get_width = real_window_width
 -- selene: allow(incorrect_standard_library_use)
-vim.api.nvim_win_get_height = real_window_height
+vim.fn.getwininfo = real_window_info
 pterm.detach("large-size")
 settle_resizes()
 

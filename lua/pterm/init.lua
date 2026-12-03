@@ -132,11 +132,11 @@ local function initialize_mouse_listener()
 end
 
 local function window_size(win)
-	-- Window width includes number/sign/fold columns. Match Neovim's terminal
-	-- text area even when another window has different local options.
+	-- The window dimensions include gutters and the winbar. Use the
+	-- drawable text area, which is also what Neovim gives its terminal.
 	local info = vim.fn.getwininfo(win)[1]
 	local cols = math.min(512, math.max(1, vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)))
-	local rows = math.min(256, math.max(1, vim.api.nvim_win_get_height(win)))
+	local rows = math.min(256, math.max(1, info and info.height or vim.api.nvim_win_get_height(win)))
 	-- Respect the daemon's fixed dimension/cell budgets even on very large UIs.
 	return { cols = cols, rows = math.min(rows, math.floor(65536 / cols)) }
 end
@@ -762,6 +762,15 @@ local function start_terminal(session_name, cmd)
 			end,
 		})
 	end
+
+	-- Toggling the winbar changes the text area without firing WinResized.
+	vim.api.nvim_create_autocmd("OptionSet", {
+		group = augroup,
+		pattern = "winbar",
+		callback = function()
+			resize_active_window(session_name, false)
+		end,
+	})
 
 	vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter", "TermEnter" }, {
 		group = augroup,
