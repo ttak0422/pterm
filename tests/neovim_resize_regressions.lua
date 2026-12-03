@@ -282,11 +282,11 @@ local ok, err = xpcall(function()
 		expect_alt_screen(buf)
 	end
 	vim.cmd("split")
-	vim.wo.winbar = "Pterm"
+	vim.api.nvim_set_option_value("winbar", "Pterm", { scope = "local" })
 	vim.cmd("resize 9")
 	vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
 	expect_alt_screen(buf)
-	vim.wo.winbar = ""
+	vim.api.nvim_set_option_value("winbar", "", { scope = "local" })
 	expect_alt_screen(buf)
 	vim.cmd("close")
 	expect_alt_screen(buf)
