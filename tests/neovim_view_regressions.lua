@@ -37,7 +37,18 @@ vim.list_extend(lines, { "record-19", "record-20", "record-21" })
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 vim.api.nvim_win_set_cursor(win, { 1, 0 })
 settle(state)
-assert(vim.fn.winsaveview().lnum == 1, "ambiguous duplicate anchor must not be guessed")
+assert(
+	vim.fn.winsaveview().lnum == 20 and vim.fn.winsaveview().col == 3,
+	"duplicate anchor at the original row should keep the saved view"
+)
+
+state, lines = fixture()
+table.insert(lines, 1, "new-first")
+vim.list_extend(lines, { "record-19", "record-20", "record-21" })
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+vim.api.nvim_win_set_cursor(win, { 1, 0 })
+settle(state)
+assert(vim.fn.winsaveview().lnum == 1, "ambiguous shifted anchors must not be guessed")
 
 state = fixture()
 vim.api.nvim_buf_set_lines(buf, 18, 21, false, { "reflowed", "or truncated" })
