@@ -926,7 +926,6 @@ fn push_view_history(
     out: &mut String,
     screen: &mut vt100::Screen,
     cols: u16,
-    view_rows: u16,
     max_lines: usize,
     max_bytes: usize,
 ) {
@@ -938,9 +937,10 @@ fn push_view_history(
         screen.set_scrollback(offset);
         let mut row = String::from("\x1b[1;1H\x1b[2K");
         push_view_row(&mut row, screen, 0, cols);
-        // The top row is exactly what should be archived. LF at the physical
-        // bottom scrolls it out independently of the canonical screen height.
-        let _ = writeln!(row, "\x1b[{};1H", view_rows);
+        // Scroll the entire native screen so row one enters scrollback.
+        // The native PTY can already have resized while this frame is in
+        // flight; a line feed at the old bottom would silently do nothing.
+        row.push_str("\x1b[S");
         if row.len() > max_bytes.saturating_sub(bytes) {
             break;
         }
@@ -1007,14 +1007,7 @@ fn build_canonical_view(
         // The bounded 65,536-cell screen needs < 8 MiB even with per-cell
         // RGB/attribute changes and the maximum combining-character bytes.
         const HISTORY_BYTE_BUDGET: usize = pterm_proto::MAX_SERVER_PAYLOAD - 8 * 1024 * 1024;
-        push_view_history(
-            &mut out,
-            screen,
-            cols,
-            view_rows,
-            history_lines,
-            HISTORY_BYTE_BUDGET,
-        );
+        push_view_history(&mut out, screen, cols, history_lines, HISTORY_BYTE_BUDGET);
     }
     // Neovim sizes its terminal renderer to the largest window showing the
     // buffer, but a shorter active window follows the bottom of that buffer.
@@ -1104,14 +1097,7 @@ fn build_cached_canonical_view(
         // The bounded 65,536-cell screen needs < 8 MiB even with per-cell
         // RGB/attribute changes and the maximum combining-character bytes.
         const HISTORY_BYTE_BUDGET: usize = pterm_proto::MAX_SERVER_PAYLOAD - 8 * 1024 * 1024;
-        push_view_history(
-            &mut out,
-            screen,
-            cols,
-            view_rows,
-            history_lines,
-            HISTORY_BYTE_BUDGET,
-        );
+        push_view_history(&mut out, screen, cols, history_lines, HISTORY_BYTE_BUDGET);
     }
     // Neovim sizes its terminal renderer to the largest window showing the
     // buffer, but a shorter active window follows the bottom of that buffer.
@@ -1991,6 +1977,59 @@ mod tests {
     }
 
     #[test]
+    fn history_replay_scrolls_even_if_the_native_view_has_grown() {
+        let make_parser = |rows| {
+            vt100::Parser::new(
+                NonZeroU16::new(rows).unwrap(),
+                NonZeroU16::new(100).unwrap(),
+                2000,
+            )
+        };
+        let mut source = make_parser(80);
+        let mut native = make_parser(81);
+        for n in 1..=1000 {
+            source.process(format!("REC-{n:04}\r\n").as_bytes());
+        }
+        let before = source.screen().scrollback_generation();
+        let initial = build_cached_canonical_view(
+            source.screen_mut(),
+            100,
+            81,
+            None,
+            usize::MAX,
+            &mut None,
+            &[],
+        );
+        native.process(&initial);
+
+        source.process(b"REC-1001\r\n");
+        assert_eq!(source.screen().scrollback_generation(), before + 1);
+        let update = build_cached_canonical_view(
+            source.screen_mut(),
+            100,
+            80,
+            Some(false),
+            1,
+            &mut None,
+            &[],
+        );
+        native.process(&update);
+
+        // The line that just crossed the history/screen boundary must appear
+        // exactly once, even though the renderer used the previous PTY height.
+        let seam = "REC-0922";
+        assert_eq!(native.screen().scrollback_rows() as u64, before + 1);
+        assert_eq!(
+            build_full_text(source.screen_mut()).matches(seam).count(),
+            1
+        );
+        assert_eq!(
+            build_full_text(native.screen_mut()).matches(seam).count(),
+            1
+        );
+    }
+
+    #[test]
     fn incremental_view_skips_unchanged_rows_and_cursor_only_repaints() {
         let mut source = parser(4, 12);
         source.process(b"header\r\nlong old row\r\nfooter");
@@ -2473,13 +2512,13 @@ mod tests {
         source.process(b"oldest\r\nmiddle\r\nnewest\r\nvisible\r\nlast");
         let original = build_full_text(source.screen_mut());
         let mut limited = String::new();
-        push_view_history(&mut limited, source.screen_mut(), 20, 2, usize::MAX, 30);
+        push_view_history(&mut limited, source.screen_mut(), 20, usize::MAX, 30);
         assert!(limited.len() <= 30);
         assert!(limited.contains("newest"));
         assert!(!limited.contains("oldest"));
         assert_eq!(build_full_text(source.screen_mut()), original);
         let mut restored = String::new();
-        push_view_history(&mut restored, source.screen_mut(), 20, 2, usize::MAX, 4096);
+        push_view_history(&mut restored, source.screen_mut(), 20, usize::MAX, 4096);
         assert!(restored.contains("oldest"));
         assert!(restored.contains("middle"));
         assert!(restored.contains("newest"));
