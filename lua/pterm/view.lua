@@ -7,24 +7,29 @@ local function snapshot(win, buf)
 	local first = math.max(0, row - 2)
 	local lines = vim.api.nvim_buf_get_lines(buf, first, math.min(vim.api.nvim_buf_line_count(buf), row + 1), false)
 	local index = row - first
-	-- Use an exact three-line anchor. Never guess a logical position after
-	-- reflow/truncation or among repeated log lines.
+	-- Use exact surrounding text to relocate a reading position after reflow.
 	return { view = view, context = { before = lines[index - 1], text = lines[index], after = lines[index + 1] } }
 end
 
 local function locate(lines, anchor)
-	local found
+	local found, ambiguous, same_row
 	for row = 1, #lines do
 		if
 			lines[row] == anchor.context.text
 			and (not anchor.context.before or lines[row - 1] == anchor.context.before)
 			and (not anchor.context.after or lines[row + 1] == anchor.context.after)
 		then
-			if found then
-				return nil
-			end
+			ambiguous = ambiguous or found ~= nil
 			found = row
+			if row == anchor.view.lnum then
+				same_row = row
+			end
 		end
+	end
+	-- With repeated output, keep the previous viewport when its original
+	-- row still matches. Do not jump to a different, indistinguishable row.
+	if ambiguous then
+		return same_row
 	end
 	return found
 end
