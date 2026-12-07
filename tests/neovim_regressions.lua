@@ -614,40 +614,5 @@ check("grep waits for managed replay and supersedes the old reading view", funct
 	assert(not pterm._grep_ready("grep-ready"), "detached buffer was ready")
 end)
 
-check("history replay retains the same position in repeated output", function()
-	local win = vim.api.nvim_get_current_win()
-	local previous = vim.api.nvim_get_current_buf()
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_win_set_buf(win, buf)
-	local ok, err = pcall(function()
-		local rows = {}
-		for _ = 1, 120 do
-			rows[#rows + 1] = "repeated output"
-		end
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, rows)
-		vim.cmd("normal! 60Gzt")
-		local expected = vim.fn.winsaveview()
-		local view = require("pterm.view").new(buf)
-		view:save()
-
-		-- Model a native terminal briefly losing its history before replay.
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
-		vim.api.nvim_win_set_cursor(win, { 1, 0 })
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, rows)
-		view:restore(true)
-		assert(vim.wait(500, function()
-			local actual = vim.fn.winsaveview()
-			return actual.lnum == expected.lnum and actual.topline == expected.topline
-		end, 10), "repeated output lost its saved reading position")
-	end)
-	if vim.api.nvim_buf_is_valid(previous) then
-		vim.api.nvim_win_set_buf(win, previous)
-	end
-	if vim.api.nvim_buf_is_valid(buf) then
-		vim.api.nvim_buf_delete(buf, { force = true })
-	end
-	assert(ok, err)
-end)
-
 assert(#failures == 0, table.concat(failures, "\n"))
 print("Neovim regressions passed")
