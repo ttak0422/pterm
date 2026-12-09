@@ -63,6 +63,8 @@ globals:
     args: [{ type: any }, { type: table }]
   vim.api.nvim_get_current_buf:
     args: []
+  vim.api.nvim_get_current_tabpage:
+    args: []
   vim.api.nvim_get_current_win:
     args: []
   vim.api.nvim_get_option_value:
@@ -71,6 +73,8 @@ globals:
     args: [{ type: number }, { type: table }]
   vim.api.nvim_list_wins:
     args: []
+  vim.api.nvim_set_current_tabpage:
+    args: [{ type: number }]
   vim.api.nvim_set_current_win:
     args: [{ type: number }]
   vim.api.nvim_set_current_buf:
@@ -158,6 +162,8 @@ globals:
     args: [{ type: string }, { type: string }, { type: table, required: false }]
   vim.system:
     args: [{ type: table }, { type: table, required: false }, { type: function, required: false }]
+  vim.tbl_contains:
+    args: [{ type: table }, { type: any }, { type: table, required: false }]
   vim.tbl_deep_extend:
     args: [{ type: [error, force, keep] }, { type: table }, { type: "..." }]
   vim.tbl_extend:
