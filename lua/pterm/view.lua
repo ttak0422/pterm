@@ -1,28 +1,33 @@
 -- Reading positions are UI state, independent of the application's PTY cursor.
 local M = {}
 
+local context_radius = 3
+
 local function snapshot(win, buf)
 	local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
 	local row = view.lnum
-	local first = math.max(0, row - 2)
-	local lines = vim.api.nvim_buf_get_lines(buf, first, math.min(vim.api.nvim_buf_line_count(buf), row + 1), false)
+	local first = math.max(0, row - context_radius - 1)
+	local last = math.min(vim.api.nvim_buf_line_count(buf), row + context_radius)
+	local lines = vim.api.nvim_buf_get_lines(buf, first, last, false)
 	local index = row - first
-	-- Use exact surrounding text to relocate a reading position after reflow.
-	return { view = view, context = { before = lines[index - 1], text = lines[index], after = lines[index + 1] } }
+	return { view = view, lines = lines, index = index }
 end
 
 local function locate(lines, anchor)
+	local context, index = anchor.lines, anchor.index
+	local center, before, after = context[index], context[index - 1], context[index + 1]
 	local found, ambiguous, same_row
-	for row = 1, #lines do
-		if
-			lines[row] == anchor.context.text
-			and (not anchor.context.before or lines[row - 1] == anchor.context.before)
-			and (not anchor.context.after or lines[row + 1] == anchor.context.after)
-		then
-			ambiguous = ambiguous or found ~= nil
-			found = row
-			if row == anchor.view.lnum then
-				same_row = row
+	local center_row, center_count = nil, 0
+	for row, line in ipairs(lines) do
+		if line == center then
+			center_row = row
+			center_count = center_count + 1
+			if (not before or lines[row - 1] == before) and (not after or lines[row + 1] == after) then
+				ambiguous = ambiguous or found ~= nil
+				found = row
+				if row == anchor.view.lnum then
+					same_row = row
+				end
 			end
 		end
 	end
@@ -31,7 +36,43 @@ local function locate(lines, anchor)
 	if ambiguous then
 		return same_row
 	end
-	return found
+	if found then
+		return found
+	end
+	if center_count ~= 1 or not center:find("%S") then
+		return nil
+	end
+
+	-- Resize/replay may rewrap a neighboring row without changing the row
+	-- being read. Recover only when two distinct, nonblank, unique lines
+	-- still agree on the local neighborhood and order.
+	local witnesses = {}
+	for i, line in ipairs(context) do
+		if line ~= center and line:find("%S") then
+			if witnesses[line] then
+				witnesses[line].duplicate = true
+			else
+				witnesses[line] = { before = i < index, count = 0 }
+			end
+		end
+	end
+	for row, line in ipairs(lines) do
+		local witness = witnesses[line]
+		if witness then
+			witness.count = witness.count + 1
+			witness.row = row
+		end
+	end
+	for _, witness in pairs(witnesses) do
+		if
+			not witness.duplicate
+			and witness.count == 1
+			and (witness.row < center_row) == witness.before
+			and math.abs(witness.row - center_row) <= 2 * context_radius
+		then
+			return center_row
+		end
+	end
 end
 
 local function apply(win, anchor, row)
