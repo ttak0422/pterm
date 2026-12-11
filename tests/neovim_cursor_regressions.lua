@@ -61,6 +61,22 @@ local steps = {
 	end,
 	function()
 		assert_view()
+		vim.cmd("normal! 40Gzt")
+		expected = vim.fn.winsaveview()
+		vim.cmd("tabnew")
+		-- A persistent interactive app can continue writing while the tab
+		-- is hidden. Keep the top line as well as the normal-mode cursor.
+		local job = vim.api.nvim_get_option_value("channel", { buf = buf })
+		vim.fn.chansend(job, "streaming-in-background\n")
+	end,
+	function()
+		vim.cmd("tabclose")
+	end,
+	function()
+		assert_view()
+	end,
+	function()
+		assert_view()
 		-- An ordinary differently sized split mirrors the same session.
 		vim.api.nvim_win_set_buf(other, buf)
 		vim.api.nvim_win_set_width(other, 25)

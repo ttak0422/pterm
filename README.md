@@ -88,6 +88,9 @@ Refocusing a window at the existing session size preserves its normal-mode
 cursor and scroll position. Reopening an already connected session also stays
 in normal mode instead of forcing terminal input; press `i` or `a` to resume
 input at the application's live cursor. New sessions still start in input mode.
+When another tab is active, a window reading older output remembers its cursor
+and top line across background writes. Returning to that tab restores the reading
+position when the saved text still matches.
 When a different window size rebuilds history, normal-mode views are restored
 after replay using an exact, unique line-and-neighbor anchor. Existing windows
 keep their own positions. Recreated floating-window positions are not retained.
