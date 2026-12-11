@@ -1446,7 +1446,8 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
 
     // CSI M
     pub fn dl(&mut self, count: u16) {
-        self.screen.grid_mut().delete_lines(count);
+        let on_row = Self::on_row(&self.screen, &mut self.callbacks);
+        self.screen.grid_mut().delete_lines(count, on_row);
     }
 
     // CSI P
