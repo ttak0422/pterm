@@ -533,6 +533,16 @@ fn upstream_clear_scrollback_invalidates_history_without_resurrection() {
 }
 
 #[test]
+fn reverse_index_scrolls_only_at_the_top_margin() {
+    let mut parser = Parser::default();
+    parser.process(b"1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[1;1H\x1bM");
+    assert_eq!(parser.screen().contents(), "1\n2\n3\n4");
+    assert_eq!(parser.screen().cursor_position(), (0, 0));
+    parser.process(b"\x1b[2;1H\x1bM");
+    assert_eq!(parser.screen().contents(), "1\n\n2\n3");
+}
+
+#[test]
 fn upstream_insert_delete_outside_scroll_region_are_noops() {
     let mut parser = Parser::new(
         NonZeroU16::new(4).unwrap(),
