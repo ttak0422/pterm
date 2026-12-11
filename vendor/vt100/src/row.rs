@@ -324,7 +324,7 @@ impl Row {
 
         let first_cell = &self.cells[usize::from(start)];
         if wrapping && first_cell == &crate::cell::Cell::DEFAULT {
-            let default_attrs = crate::cell::Cell::DEFAULT.attrs();
+            let default_attrs = &crate::attrs::Attrs::default();
             if prev_attrs != *default_attrs {
                 default_attrs.write_escape_code_diff(contents, &prev_attrs);
                 prev_attrs = *default_attrs;

@@ -1,20 +1,55 @@
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
-// chosen to make the size of the cell struct 32 bytes
-const CONTENT_BYTES: usize = 22;
+// Ordinary glyphs stay inline. Extended emoji clusters share the existing
+// bounded cell and wire budgets, including after reflow.
+const INLINE_BYTES: usize = 15;
+const CONTENT_BYTES: usize = 63;
+
+#[derive(Clone, Debug)]
+enum CellText {
+    Inline([u8; INLINE_BYTES]),
+    Extended(alloc::boxed::Box<[u8; CONTENT_BYTES]>),
+}
+
+impl CellText {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Inline(bytes) => bytes,
+            Self::Extended(bytes) => bytes.as_slice(),
+        }
+    }
+
+    fn write(&mut self, start: usize, text: &[u8]) {
+        let end = start + text.len();
+        if let Self::Inline(inline) = self {
+            if end <= INLINE_BYTES {
+                inline[start..end].copy_from_slice(text);
+                return;
+            }
+            let mut extended = alloc::boxed::Box::new([0; CONTENT_BYTES]);
+            extended[..start].copy_from_slice(&inline[..start]);
+            *self = Self::Extended(extended);
+        }
+        if let Self::Extended(bytes) = self {
+            bytes[start..end].copy_from_slice(text);
+        }
+    }
+}
 
 const IS_WIDE: u8 = 0b1000_0000;
 const IS_WIDE_CONTINUATION: u8 = 0b0100_0000;
-const LEN_BITS: u8 = 0b0001_1111;
+const LEN_BITS: u8 = 0b0011_1111;
 
 /// Represents a single terminal cell.
-#[derive(Clone, Debug, Eq)]
+#[derive(Clone, Debug)]
 pub struct Cell {
-    contents: [u8; CONTENT_BYTES],
+    contents: CellText,
     len: u8,
     attrs: crate::attrs::Attrs,
 }
 const _: () = assert!(core::mem::size_of::<Cell>() == 32);
+
+impl Eq for Cell {}
 
 impl PartialEq<Self> for Cell {
     fn eq(&self, other: &Self) -> bool {
@@ -25,7 +60,7 @@ impl PartialEq<Self> for Cell {
             return false;
         }
         let len = self.len();
-        self.contents[..len] == other.contents[..len]
+        self.contents.bytes()[..len] == other.contents.bytes()[..len]
     }
 }
 
@@ -34,7 +69,7 @@ impl Cell {
 
     pub(crate) const fn new() -> Self {
         Self {
-            contents: [0; CONTENT_BYTES],
+            contents: CellText::Inline([0; INLINE_BYTES]),
             len: 0,
             attrs: crate::attrs::Attrs::new(),
         }
@@ -55,11 +90,11 @@ impl Cell {
 
     pub(crate) fn append(&mut self, c: char) {
         let len = self.len();
-        if len >= CONTENT_BYTES - 4 {
+        if len + c.len_utf8() > CONTENT_BYTES {
             return;
         }
         if len == 0 {
-            self.contents[0] = b' ';
+            self.contents.write(0, b" ");
             self.len += 1;
         }
 
@@ -79,9 +114,11 @@ impl Cell {
     }
 
     // Writes bytes representing c at start
-    // Requires caller to verify start <= CODEPOINTS_IN_CELL * 4
+    // Caller checks capacity before appending another scalar.
     fn append_char(&mut self, start: usize, c: char) {
-        c.encode_utf8(&mut self.contents[start..]);
+        let mut encoded = [0; 4];
+        self.contents
+            .write(start, c.encode_utf8(&mut encoded).as_bytes());
         self.len += u8::try_from(c.len_utf8()).unwrap();
         // if we're appending characters, we have to account for emoji
         // presentation being requested, which can turn a base character that
@@ -91,6 +128,23 @@ impl Cell {
         }
     }
 
+    pub(crate) fn joins_emoji(&self, c: char) -> bool {
+        let before = self.contents();
+        if !(before.ends_with('\u{200d}')
+            || matches!(c, '\u{1f3fb}'..='\u{1f3ff}'))
+        {
+            return false;
+        }
+        let mut bytes = [0; CONTENT_BYTES + 4];
+        bytes[..before.len()].copy_from_slice(before.as_bytes());
+        let end =
+            before.len() + c.encode_utf8(&mut bytes[before.len()..]).len();
+        // Both pieces were encoded as UTF-8. unicode-width recognizes
+        // presentation sequences but leaves unrelated neighbors separate.
+        let joined = core::str::from_utf8(&bytes[..end]).unwrap();
+        before.width() == 2 && joined.width() == 2
+    }
+
     pub(crate) fn clear(&mut self, attrs: crate::attrs::Attrs) {
         self.len = 0;
         self.attrs = attrs;
@@ -98,14 +152,12 @@ impl Cell {
 
     /// Returns the text contents of the cell.
     ///
-    /// Can include multiple unicode characters if combining characters are
-    /// used, but will contain at most one character with a non-zero character
-    /// width.
+    /// A displayed glyph can contain combining marks and emoji sequences.
     // Since contents has been constructed by appending chars encoded as UTF-8 it will be valid UTF-8
     #[allow(clippy::missing_panics_doc)]
     #[must_use]
     pub fn contents(&self) -> &str {
-        core::str::from_utf8(&self.contents[..self.len()]).unwrap()
+        core::str::from_utf8(&self.contents.bytes()[..self.len()]).unwrap()
     }
 
     /// Returns whether the cell contains any text data.

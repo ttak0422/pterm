@@ -1147,7 +1147,26 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
 
     pub fn text(&mut self, c: char) {
         let screen = &mut self.screen;
-        if !screen.autowrap() && c.width().unwrap_or(1) > 0 {
+        let cursor = screen.grid().pos();
+        let joins_emoji = !c.is_ascii()
+            && cursor
+                .col
+                .checked_sub(1)
+                .and_then(|col| {
+                    let grid = screen.grid();
+                    let previous = grid
+                        .drawing_cell(crate::grid::Pos { col, ..cursor })?;
+                    if previous.is_wide_continuation() {
+                        grid.drawing_cell(crate::grid::Pos {
+                            col: col.checked_sub(1)?,
+                            ..cursor
+                        })
+                    } else {
+                        Some(previous)
+                    }
+                })
+                .is_some_and(|cell| cell.joins_emoji(c));
+        if !screen.autowrap() && !joins_emoji && c.width().unwrap_or(1) > 0 {
             screen.grid_mut().cancel_pending_wrap();
         }
         let pos = screen.grid().pos();
@@ -1156,6 +1175,9 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
         let Some(mut width) = screen.calculate_width(c) else {
             return;
         };
+        if joins_emoji {
+            width = 0;
+        }
         if !screen.autowrap() && width > 0 {
             width = width.min(screen.grid().size().cols() - pos.col);
         }

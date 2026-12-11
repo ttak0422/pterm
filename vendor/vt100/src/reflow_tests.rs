@@ -358,6 +358,31 @@ fn autowrap_mode_survives_snapshot_save_restore_and_resets_on_ris() {
 }
 
 #[test]
+fn joined_emoji_keep_one_cell_pair_across_chunks_and_reflow() {
+    for emoji in ["👩‍💻", "👩🏽‍💻", "👩‍👩‍👧‍👦"]
+    {
+        let mut parser = Parser::default();
+        for byte in emoji.as_bytes() {
+            parser.process(core::slice::from_ref(byte));
+        }
+        assert_eq!(parser.screen().cursor_position(), (0, 2));
+        parser.process(b"\x1b[4G!");
+        assert_eq!(parser.screen().contents(), format!("{emoji} !"));
+        for cols in [1, 12] {
+            parser.set_size(
+                NonZeroU16::new(6).unwrap(),
+                NonZeroU16::new(cols).unwrap(),
+            );
+        }
+        assert_eq!(parser.screen().cell(0, 0).unwrap().contents(), emoji);
+        assert!(parser.screen().cell(0, 1).unwrap().is_wide_continuation());
+    }
+    let mut parser = Parser::default();
+    parser.process("x\u{200d}界".as_bytes());
+    assert_eq!(parser.screen().cursor_position(), (0, 3));
+}
+
+#[test]
 fn upstream_vs16_cells_survive_reflow_and_snapshot() {
     let mut parser = Parser::new(
         NonZeroU16::new(3).unwrap(),
