@@ -8,6 +8,7 @@ const MODE_HIDE_CURSOR: u8 = 0b0000_0100;
 const MODE_ALTERNATE_SCREEN: u8 = 0b0000_1000;
 const MODE_BRACKETED_PASTE: u8 = 0b0001_0000;
 const MODE_AUTOWRAP: u8 = 0b0010_0000;
+const MODE_INSERT: u8 = 0b0100_0000;
 
 /// The xterm mouse handling mode currently in use.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
@@ -337,9 +338,12 @@ impl Screen {
     /// [`input_mode_formatted`](Self::input_mode_formatted).
     #[must_use]
     pub fn state_formatted(&self) -> String {
-        let mut contents = String::from("\x1b[?7h");
+        let mut contents = String::from("\x1b[4l\x1b[?7h");
         self.write_contents_formatted(&mut contents);
         self.write_input_mode_formatted(&mut contents);
+        if self.mode(MODE_INSERT) {
+            contents.push_str("\x1b[4h");
+        }
         contents.push_str(if self.autowrap() {
             "\x1b[?7h"
         } else {
@@ -354,13 +358,16 @@ impl Screen {
     /// [`input_mode_diff`](Self::input_mode_diff).
     #[must_use]
     pub fn state_diff(&self, prev: &Self) -> String {
-        let mut contents = String::from("\x1b[?7h");
+        let mut contents = String::from("\x1b[4l\x1b[?7h");
         let mut previous = prev.clone();
         if !previous.autowrap() {
             previous.grid_mut().cancel_pending_wrap();
         }
         self.write_contents_diff(&mut contents, &previous);
         self.write_input_mode_diff(&mut contents, prev);
+        if self.mode(MODE_INSERT) {
+            contents.push_str("\x1b[4h");
+        }
         contents.push_str(if self.autowrap() {
             "\x1b[?7h"
         } else {
@@ -876,6 +883,14 @@ impl Screen {
         }
     }
 
+    pub(crate) fn set_insert_mode(&mut self, enabled: bool) {
+        if enabled {
+            self.set_mode(MODE_INSERT);
+        } else {
+            self.clear_mode(MODE_INSERT);
+        }
+    }
+
     fn set_mode(&mut self, mode: u8) {
         self.modes |= mode;
     }
@@ -1173,6 +1188,10 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
             }
             // col_wrap always sets self.grid().pos() to a valid cell
             base_pos = screen.grid().pos();
+            if screen.mode(MODE_INSERT) {
+                // libvterm shifts by one column before placing each glyph.
+                screen.grid_mut().insert_cells(1);
+            }
             cell_was_wide =
                 screen.grid().drawing_cell(base_pos).unwrap().is_wide();
 

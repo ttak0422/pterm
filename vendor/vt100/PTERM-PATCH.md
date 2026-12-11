@@ -75,7 +75,6 @@ the existing numeric cursor_shape dump field (default is explicitly 0). They no
 longer rely on unhandled_csi for DECSCUSR. The wire protocol and dump schema stay
 unchanged. Unsupported cursor-style numbers follow upstream's handling.
 
-This remains an incomplete terminal model. ANSI insert/newline modes (`CSI 4 h/l`,
-`CSI 20 h/l`) and ANSI cursor-save/restore aliases (`CSI s/u`) remain outside this
+This remains an incomplete terminal model. ANSI newline mode (`CSI 20 h/l`) and ANSI cursor-save/restore aliases (`CSI s/u`) remain outside this
 patch. The earlier audit saying upstream was still 0.16.2 was incorrect; the
 baseline above is verified from the official 0.18.1 tag and source manifest.

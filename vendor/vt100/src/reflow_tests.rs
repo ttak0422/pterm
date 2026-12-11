@@ -451,6 +451,28 @@ fn upstream_vs16_cells_survive_reflow_and_snapshot() {
 }
 
 #[test]
+fn index_and_next_line_obey_the_scroll_region() {
+    let mut parser = Parser::default();
+    parser.process("上\x1bD下\x1bE次".as_bytes());
+    assert_eq!(parser.screen().contents(), "上\n  下\n次");
+    parser.process(b"\x1b[1;3r\x1b[3;1H\x1bD");
+    assert_eq!(parser.screen().scrollback_generation(), 1);
+}
+
+#[test]
+fn insertion_shifts_existing_text_and_round_trips_through_snapshots() {
+    let mut source = Parser::default();
+    source.process(b"ABC\x1b[2G\x1b[4hX");
+    assert_eq!(source.screen().contents(), "AXBC");
+    let mut replay = Parser::default();
+    replay.process(source.screen().state_formatted().as_bytes());
+    for parser in [&mut source, &mut replay] {
+        parser.process(b"Y\x1b[4lZ");
+        assert_eq!(parser.screen().contents(), "AXYZC");
+    }
+}
+
+#[test]
 fn upstream_hvp_hpa_and_repeat_remain_enabled() {
     let mut parser = Parser::new(
         NonZeroU16::new(3).unwrap(),
