@@ -1014,7 +1014,14 @@ impl Grid {
         self.rows[usize::from(self.scroll_bottom)].wrap(false);
     }
 
-    pub fn delete_lines(&mut self, count: u16) {
+    pub fn delete_lines<F>(&mut self, count: u16, on_row: F)
+    where
+        F: FnMut(&crate::row::Row),
+    {
+        if self.pos.row == 0 && self.scroll_top == 0 {
+            self.scroll_up(count, on_row);
+            return;
+        }
         if !(self.scroll_top..=self.scroll_bottom).contains(&self.pos.row) {
             return;
         }

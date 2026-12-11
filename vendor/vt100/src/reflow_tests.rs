@@ -510,6 +510,23 @@ fn upstream_scroll_callback_reports_each_budget_eviction_once() {
 }
 
 #[test]
+fn deleting_from_screen_top_archives_rows_once() {
+    let mut parser = Parser::new(
+        NonZeroU16::new(5).unwrap(),
+        NonZeroU16::new(12).unwrap(),
+        10,
+    );
+    parser.process(
+        b"one\r\ntwo\r\nthree\r\nfour\r\nfooter\x1b[1;4r\x1b[H\x1b[2M",
+    );
+    assert_eq!(parser.screen().scrollback_generation(), 2);
+    assert_eq!(parser.screen().contents(), "three\nfour\n\n\nfooter");
+    assert!(full_text(parser.screen()).starts_with("one\ntwo\nthree"));
+    parser.process(b"\x1b[2;1H\x1b[M");
+    assert_eq!(parser.screen().scrollback_generation(), 2);
+}
+
+#[test]
 fn upstream_clear_scrollback_invalidates_history_without_resurrection() {
     let mut parser = Parser::new_with_callbacks(
         NonZeroU16::new(2).unwrap(),
