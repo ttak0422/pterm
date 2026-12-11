@@ -43,6 +43,11 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                 b'8' => self.decrc(),
                 b'=' => self.deckpam(),
                 b'>' => self.deckpnm(),
+                b'D' => self.lf(),
+                b'E' => {
+                    self.cr();
+                    self.lf();
+                }
                 b'M' => self.ri(),
                 b'c' => self.ris(),
                 b'g' => self.callbacks.visual_bell(&mut self.screen),
@@ -86,6 +91,21 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                 'G' => self.cha(canonicalize_params_1(params, 1)),
                 'H' | 'f' => {
                     self.cup(canonicalize_params_2(params, 1, 1));
+                }
+                'h' | 'l' => {
+                    for param in params {
+                        if param == [4] {
+                            self.screen.set_insert_mode(c == 'h');
+                        } else {
+                            self.callbacks.unhandled_csi(
+                                &mut self.screen,
+                                None,
+                                None,
+                                &[param],
+                                c,
+                            );
+                        }
+                    }
                 }
                 'J' => self.ed(canonicalize_params_1(params, 0), unhandled),
                 'K' => self.el(canonicalize_params_1(params, 0), unhandled),
