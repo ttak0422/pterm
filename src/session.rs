@@ -1088,12 +1088,17 @@ fn build_cached_canonical_view(
     let (rows, cols) = (rows.get(), cols.get());
     let geometry = (view_cols, view_rows, cols, rows);
     let full_repaint = previous_alternate != Some(alternate)
-        || history_lines > 0
         || cache.as_ref().is_none_or(|previous| {
             previous.geometry != geometry || previous.alternate != alternate
         });
     let cols = cols.min(view_cols);
+    let append_history = !alternate && history_lines > 0 && !full_repaint;
     if !alternate && history_lines > 0 {
+        // Neovim archives any full-width scroll starting at physical row one.
+        // Limit ordinary appends to two rows so unrelated live rows stay put.
+        if append_history {
+            out.push_str("\x1b[1;2r");
+        }
         // The bounded 65,536-cell screen needs < 8 MiB even with per-cell
         // RGB/attribute changes and the maximum combining-character bytes.
         const HISTORY_BYTE_BUDGET: usize = pterm_proto::MAX_SERVER_PAYLOAD - 8 * 1024 * 1024;
@@ -1108,12 +1113,19 @@ fn build_cached_canonical_view(
     if full_repaint {
         out.push_str("\x1b[2J");
     }
+    if append_history {
+        out.push_str("\x1b[r");
+        for row in 1..=row_offset.min(2) {
+            let _ = write!(out, "\x1b[{row};1H\x1b[2K");
+        }
+    }
     let mut rendered_rows = Vec::with_capacity(usize::from(rows.min(view_rows)));
-    let mut painted = full_repaint;
+    let mut painted = full_repaint || append_history;
     for row in 0..rows.min(view_rows) {
         let mut rendered = String::new();
         push_view_row(&mut rendered, screen, row, cols);
         if full_repaint
+            || (append_history && row_offset + row < 2)
             || cache
                 .as_ref()
                 .and_then(|previous| previous.rows.get(usize::from(row)))
@@ -2147,6 +2159,40 @@ mod tests {
     }
 
     #[test]
+    fn archiving_a_row_repaints_only_the_scroll_region_and_changed_rows() {
+        let mut source = parser(6, 12);
+        source.process(b"old\r\ntwo\r\nthree\r\nfour\r\nfive\r\nfooter");
+        let mut cache = None;
+        let mut native = parser(6, 12);
+        native.process(&build_cached_canonical_view(
+            source.screen_mut(),
+            12,
+            6,
+            None,
+            0,
+            &mut cache,
+            &[],
+        ));
+        source.process(b"\x1b[1;3r\x1b[3;1H\r\nnew\x1b[r");
+        let update = build_cached_canonical_view(
+            source.screen_mut(),
+            12,
+            6,
+            Some(false),
+            1,
+            &mut cache,
+            &[],
+        );
+        assert_eq!(count_sequence(&update, b"\x1b[2J"), 0);
+        assert_eq!(count_sequence(&update, b"\x1b[2K"), 4);
+        native.process(&update);
+        assert_eq!(native.screen().contents(), source.screen().contents());
+        assert_eq!(native.screen().scrollback_rows(), 1);
+        native.screen_mut().set_scrollback(1);
+        assert_eq!(native.screen().rows(0, 12).next().unwrap(), "old");
+    }
+
+    #[test]
     fn incremental_view_invalidates_geometry_alternate_history_and_recovery() {
         let mut source = parser(4, 12);
         source.process(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
@@ -2185,7 +2231,10 @@ mod tests {
                 &mut cache,
                 &[],
             );
-            assert_eq!(count_sequence(&frame, b"\x1b[2J"), 1);
+            assert_eq!(
+                count_sequence(&frame, b"\x1b[2J"),
+                usize::from(bytes != b"\r\nsix")
+            );
             actual.process(&frame);
             expected.process(&build_canonical_view(
                 source.screen_mut(),

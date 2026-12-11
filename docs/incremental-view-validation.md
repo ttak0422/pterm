@@ -19,7 +19,7 @@ gating, bridge coalescing, PTY polling and input scheduling are unchanged.
 There is no added timer or waiting interval.
 
 A complete repaint remains necessary on initial attachment, queue replacement,
-physical/canonical geometry changes, alternate-screen changes, history replay
+physical/canonical geometry changes, alternate-screen changes, history replacement
 or reset (even zero replay lines), repeated HELLO awaiting acknowledgement,
 and explicit REDRAW. REDRAW does not reset history. The cache is per client
 and includes both canonical and physical geometry. It retains rendered rows,
@@ -29,7 +29,7 @@ replacement, which does not depend on any discarded delta.
 This removes pterm-generated whole-screen blanking from ordinary updates. It
 does not promise atomic writes, eliminate application-originated blank frames
 without synchronized updates, or optimize scrolling into terminal scroll
-commands. A scrolling body still repaints its changed rows.
+commands. An ordinary history append uses a two-row scroll region at the top of the renderer. It restores those rows and repaints any other changed rows.
 
 ## Measured results
 
