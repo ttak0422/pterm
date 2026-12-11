@@ -303,6 +303,50 @@ fn vertical_motion_after_the_right_margin_stays_on_the_target_row() {
 }
 
 #[test]
+fn edits_use_the_cursor_cell_without_consuming_pending_wrap() {
+    for (line, left, rest) in
+        [("abcd", "abZd", "abc"), ("abあ", "aZあ", "ab")]
+    {
+        for back in ["\x08", "\x1b[D"] {
+            let mut parser = Parser::new(
+                NonZeroU16::new(3).unwrap(),
+                NonZeroU16::new(4).unwrap(),
+                0,
+            );
+            parser.process(format!("{line}{back}Z").as_bytes());
+            assert_eq!(parser.screen().contents(), left);
+        }
+        for edit in ["\x1b[K", "\x1b[J", "\x1b[X", "\x1b[P", "\x1b[@"] {
+            let mut parser = Parser::new(
+                NonZeroU16::new(3).unwrap(),
+                NonZeroU16::new(4).unwrap(),
+                0,
+            );
+            parser.process(format!("{line}{edit}Z").as_bytes());
+            assert_eq!(
+                parser.screen().rows(0, 4).next().unwrap().trim_end(),
+                rest
+            );
+            assert_eq!(parser.screen().cell(1, 0).unwrap().contents(), "Z");
+        }
+    }
+    let mut parser = Parser::new(
+        NonZeroU16::new(3).unwrap(),
+        NonZeroU16::new(4).unwrap(),
+        0,
+    );
+    parser.process("abあ\x1b[K\x08Z".as_bytes());
+    assert_eq!(parser.screen().contents(), "aZ");
+    parser.process("\x1b[2J\x1b[Hあい\x08Z".as_bytes());
+    // Overwriting a continuation clears the other half and keeps the final
+    // wide glyph in its original columns.
+    assert_eq!(parser.screen().cell(0, 0).unwrap().contents(), "");
+    assert_eq!(parser.screen().cell(0, 1).unwrap().contents(), "Z");
+    assert_eq!(parser.screen().cell(0, 2).unwrap().contents(), "い");
+    assert!(parser.screen().cell(0, 3).unwrap().is_wide_continuation());
+}
+
+#[test]
 fn decawm_disabled_overwrites_the_right_margin_without_scrolling() {
     let mut parser = Parser::new(
         NonZeroU16::new(2).unwrap(),

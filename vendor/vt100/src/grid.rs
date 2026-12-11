@@ -6,6 +6,10 @@ pub struct Grid {
     size: Size,
     pos: Pos,
     saved_pos: Pos,
+    // While wrap is pending, the cursor stays on the last glyph's leading
+    // column, even when a subsequent erase or insert changes that cell.
+    last_print_width: u16,
+    saved_last_print_width: u16,
     rows: Vec<crate::row::Row>,
     scroll_top: u16,
     scroll_bottom: u16,
@@ -56,6 +60,8 @@ impl Grid {
             size,
             pos: Pos::default(),
             saved_pos: Pos::default(),
+            last_print_width: 1,
+            saved_last_print_width: 1,
             rows: Vec::new(),
             scroll_top: 0,
             scroll_bottom: size.rows() - 1,
@@ -209,6 +215,7 @@ impl Grid {
         };
         self.history_width = self.history_width.max(size.cols());
         self.history_view_rows = self.history_view_rows.max(size.rows());
+        let old_cols = self.size.cols();
         let old_history = state.rows.len();
         let cursor = self.reflow_pos.unwrap_or((
             old_history + usize::from(self.pos.row),
@@ -326,6 +333,23 @@ impl Grid {
         };
         self.pos = visible(positions[0]);
         self.saved_pos = visible(positions[1]);
+        if size.cols() != old_cols {
+            // A change of width can place an interior cursor at the margin.
+            let margin_width = |row| {
+                let last = Pos {
+                    row,
+                    col: size.cols() - 1,
+                };
+                1 + u16::from(
+                    self.drawing_cell(last)
+                        .is_some_and(crate::Cell::is_wide_continuation),
+                )
+            };
+            (self.last_print_width, self.saved_last_print_width) = (
+                margin_width(self.pos.row),
+                margin_width(self.saved_pos.row),
+            );
+        }
         self.reflow_pos = (positions[0].0 < start).then_some(positions[0]);
         self.reflow_saved_pos =
             (positions[1].0 < start).then_some(positions[1]);
@@ -460,18 +484,16 @@ impl Grid {
         }
     }
 
-    /// Cursor motion starts at the last glyph's lead column when the next
-    /// printable character would otherwise wrap.
-    pub fn resolve_wrap_for_motion(&mut self) {
+    fn cursor_col(&self) -> u16 {
         if self.pos.col >= self.size.cols() {
-            self.cancel_pending_wrap();
-            if self
-                .drawing_cell(self.pos)
-                .is_some_and(crate::Cell::is_wide_continuation)
-            {
-                self.pos.col = self.pos.col.saturating_sub(1);
-            }
+            self.size.cols().saturating_sub(self.last_print_width)
+        } else {
+            self.pos.col
         }
+    }
+
+    pub fn resolve_wrap_for_motion(&mut self) {
+        self.pos.col = self.cursor_col();
     }
 
     pub fn cancel_saved_pending_wrap(&mut self) {
@@ -501,6 +523,7 @@ impl Grid {
         self.reflow_saved_pos = self.reflow_pos;
         self.reflow_saved_pos_within = self.reflow_pos_within;
         self.saved_pos = self.pos;
+        self.saved_last_print_width = self.last_print_width;
         self.saved_origin_mode = self.origin_mode;
     }
 
@@ -508,6 +531,7 @@ impl Grid {
         self.reflow_pos = self.reflow_saved_pos;
         self.reflow_pos_within = self.reflow_saved_pos_within;
         self.pos = self.saved_pos;
+        self.last_print_width = self.saved_last_print_width;
         self.origin_mode = self.saved_origin_mode;
     }
 
@@ -933,41 +957,40 @@ impl Grid {
 
     pub fn erase_row_forward(&mut self, attrs: crate::attrs::Attrs) {
         let size = self.size;
-        let pos = self.pos;
+        let first = self.cursor_col();
         let row = self.current_row_mut();
-        for col in pos.col..size.cols() {
+        for col in first..size.cols() {
             row.erase(col, attrs);
         }
     }
 
     pub fn erase_row_backward(&mut self, attrs: crate::attrs::Attrs) {
-        let size = self.size;
-        let pos = self.pos;
+        let last = self.cursor_col();
         let row = self.current_row_mut();
-        for col in 0..=pos.col.min(size.cols() - 1) {
+        for col in 0..=last {
             row.erase(col, attrs);
         }
     }
 
     pub fn insert_cells(&mut self, count: u16) {
-        let pos = self.pos;
+        let col = self.cursor_col();
         let row = self.current_row_mut();
-        row.insert(pos.col, count);
+        row.insert(col, count);
     }
 
     pub fn delete_cells(&mut self, count: u16) {
         let size = self.size;
-        let pos = self.pos;
+        let col = self.cursor_col();
         let row = self.current_row_mut();
-        row.remove(pos.col..pos.col.saturating_add(count).min(size.cols()));
+        row.remove(col..col.saturating_add(count).min(size.cols()));
     }
 
     pub fn erase_cells(&mut self, count: u16, attrs: crate::attrs::Attrs) {
         let size = self.size;
-        let pos = self.pos;
+        let first = self.cursor_col();
+        let end = first.saturating_add(count).min(size.cols());
         let row = self.current_row_mut();
-        for col in pos.col..((pos.col.saturating_add(count)).min(size.cols()))
-        {
+        for col in first..end {
             row.erase(col, attrs);
         }
     }
@@ -1136,7 +1159,8 @@ impl Grid {
         self.row_clamp();
     }
 
-    pub fn col_inc(&mut self, count: u16) {
+    pub fn advance_after_print(&mut self, count: u16, glyph_width: u16) {
+        self.last_print_width = glyph_width;
         self.reflow_pos = None;
         self.reflow_pos_within = 0;
         self.pos.col = self.pos.col.saturating_add(count);
@@ -1150,7 +1174,7 @@ impl Grid {
     pub fn col_dec(&mut self, count: u16) {
         self.reflow_pos = None;
         self.reflow_pos_within = 0;
-        self.pos.col = self.pos.col.saturating_sub(count);
+        self.pos.col = self.cursor_col().saturating_sub(count);
     }
 
     pub fn col_tab(&mut self) {

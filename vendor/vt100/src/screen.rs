@@ -1011,9 +1011,9 @@ impl Screen {
                 .drawing_cell_mut(old_pos)
                 .unwrap()
                 .clear(attrs);
-            self.grid_mut().col_inc(2);
+            self.grid_mut().advance_after_print(2, 2);
         } else {
-            self.grid_mut().col_inc(1);
+            self.grid_mut().advance_after_print(1, 2);
         }
     }
 
@@ -1187,7 +1187,7 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
                 .unwrap()
                 .set_wide(width > 1);
             screen.last_char = Some(c);
-            screen.grid_mut().col_inc(width);
+            screen.grid_mut().advance_after_print(width, width);
         } else {
             // pos.row is valid, since it comes directly from
             // self.grid().pos() which we assume to always have a
