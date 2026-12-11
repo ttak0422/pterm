@@ -483,6 +483,15 @@ fn upstream_insert_delete_outside_scroll_region_are_noops() {
 }
 
 #[test]
+fn changing_margins_homes_according_to_origin_mode() {
+    let mut parser = Parser::default();
+    parser.process("› ▽にほん\x1b[2;6r\x1b[2K› 日本".as_bytes());
+    assert_eq!(parser.screen().contents(), "› 日本");
+    parser.process(b"\x1b[?6h\x1b[4;8r");
+    assert_eq!(parser.screen().cursor_position(), (3, 0));
+}
+
+#[test]
 fn upstream_resize_resets_scroll_region_and_history_offset() {
     let mut parser = Parser::new(
         NonZeroU16::new(3).unwrap(),
