@@ -676,6 +676,28 @@ local function start_terminal(session_name, cmd)
 
 	local augroup = vim.api.nvim_create_augroup(augroup_name(buf), { clear = true })
 
+	local reading_view = connections[session_name].reading_view
+	vim.api.nvim_create_autocmd("TabLeave", {
+		group = augroup,
+		buffer = buf,
+		callback = function()
+			reading_view:leave_tab()
+		end,
+	})
+	vim.api.nvim_create_autocmd("TabEnter", {
+		group = augroup,
+		buffer = buf,
+		callback = function()
+			reading_view:enter_tab()
+		end,
+	})
+	vim.api.nvim_create_autocmd("WinClosed", {
+		group = augroup,
+		callback = function(event)
+			reading_view:forget_window(tonumber(event.match))
+		end,
+	})
+
 	vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
 		group = augroup,
 		buffer = buf,

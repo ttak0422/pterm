@@ -2,6 +2,7 @@
 --   nvim --headless -u NONE -c 'luafile tests/neovim_cursor_regressions.lua'
 -- Use the normal event loop: -l/vim.wait alone do not execute startinsert.
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
+vim.cmd("set mouse=a")
 local pterm = require("pterm")
 local root = vim.fn.tempname()
 vim.fn.mkdir(root, "p")
@@ -17,6 +18,7 @@ pterm.open("cursor-test", {
 })
 local win = vim.api.nvim_get_current_win()
 local buf = vim.api.nvim_get_current_buf()
+local job = vim.api.nvim_get_option_value("channel", { buf = buf })
 local expected
 local mirror
 local function assert_view()
@@ -33,7 +35,23 @@ local steps = {
 	function()
 		assert(vim.api.nvim_buf_line_count(buf) > 100, "fixture output was not received")
 		assert(vim.api.nvim_get_mode().mode == "t", "new sessions must start in input mode")
-		vim.cmd("stopinsert")
+		local info = vim.fn.getwininfo(win)[1]
+		for _ = 1, 8 do
+			vim.api.nvim_input_mouse("wheel", "up", "", 0, info.winrow + 2, info.wincol + 2)
+		end
+	end,
+	function()
+		assert(vim.api.nvim_get_mode().mode ~= "t", "wheel did not enter terminal scrollback")
+		expected = vim.fn.winsaveview()
+		assert(expected.lnum < 100, "wheel did not reach history")
+		vim.fn.chansend(job, "streaming-while-reading\n")
+	end,
+	function()
+		assert(
+			vim.tbl_contains(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "streaming-while-reading"),
+			"foreground stream did not arrive"
+		)
+		assert_view()
 	end,
 	function()
 		vim.cmd("normal! 20Gzt")
@@ -58,6 +76,32 @@ local steps = {
 	end,
 	function()
 		vim.api.nvim_set_current_win(win)
+	end,
+	function()
+		assert_view()
+		vim.cmd("normal! 40Gzt")
+		expected = vim.fn.winsaveview()
+		vim.cmd("tabnew")
+		-- A persistent interactive app can continue writing while the tab
+		-- is hidden. Keep the top line as well as the normal-mode cursor.
+		vim.fn.chansend(job, "streaming-in-background\n")
+	end,
+	function()
+		vim.cmd("tabclose")
+	end,
+	function()
+		assert_view()
+	end,
+	function()
+		-- Opening a tab changes terminal height when the tabline appears.
+		-- Return immediately, before the first resize replay has settled.
+		vim.cmd("tabnew")
+		vim.cmd("tabprevious")
+	end,
+	function()
+		assert_view()
+		vim.cmd("tabnext")
+		vim.cmd("tabclose")
 	end,
 	function()
 		assert_view()

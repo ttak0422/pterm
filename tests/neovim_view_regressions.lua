@@ -69,6 +69,16 @@ settle(state)
 assert(vim.fn.winsaveview().lnum == 20, "repeated reset replaced the original anchor")
 
 state = fixture()
+-- A tab switch can queue a second resize before the first scheduled
+-- restoration runs. The native cursor moves to the tail on each reset.
+state:restore()
+state:save()
+vim.wait(20)
+vim.api.nvim_win_set_cursor(win, { 60, 0 })
+settle(state)
+assert(vim.fn.winsaveview().lnum == 20, "an earlier replay consumed the next resize's reading position")
+
+state = fixture()
 vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(false, true))
 settle(state)
 assert(vim.fn.winsaveview().lnum == 1, "restoration touched an unrelated buffer")

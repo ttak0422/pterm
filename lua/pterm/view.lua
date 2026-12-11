@@ -75,6 +75,18 @@ local function locate(lines, anchor)
 	end
 end
 
+local function locate_in_buffer(buf, anchor)
+	local first = anchor.view.lnum - anchor.index
+	local last = first + #anchor.lines
+	if
+		last <= vim.api.nvim_buf_line_count(buf)
+		and vim.deep_equal(anchor.lines, vim.api.nvim_buf_get_lines(buf, first, last, false))
+	then
+		return anchor.view.lnum
+	end
+	return locate(vim.api.nvim_buf_get_lines(buf, 0, -1, false), anchor)
+end
+
 local function apply(win, anchor, row)
 	local view = vim.deepcopy(anchor.view)
 	view.topline = math.max(1, view.topline + row - view.lnum)
@@ -85,8 +97,49 @@ local function apply(win, anchor, row)
 end
 
 function M.new(buf)
-	local state = { buf = buf, pending = nil }
+	local state = { buf = buf, pending = nil, replay = 0 }
+	local away = {}
+
+	function state:leave_tab()
+		local win = vim.api.nvim_get_current_win()
+		if
+			vim.api.nvim_get_mode().mode:sub(1, 1) == "t"
+			or vim.fn.getwininfo(win)[1].botline >= vim.api.nvim_buf_line_count(buf)
+		then
+			away[win] = nil
+			return
+		end
+		away[win] = (self.pending and self.pending[win]) or snapshot(win, buf)
+	end
+
+	function state:enter_tab()
+		local win = vim.api.nvim_get_current_win()
+		local anchor = away[win]
+		if not anchor then
+			return
+		end
+		-- Neovim may center the cursor as it finishes switching tabs. Replay
+		-- might also have moved history while this window was hidden.
+		vim.schedule(function()
+			if away[win] ~= anchor or vim.api.nvim_get_current_win() ~= win then
+				return
+			end
+			away[win] = nil
+			if vim.api.nvim_win_get_buf(win) ~= buf or vim.api.nvim_get_mode().mode:sub(1, 1) == "t" then
+				return
+			end
+			local row = locate_in_buffer(buf, anchor)
+			if row then
+				apply(win, anchor, row)
+			end
+		end)
+	end
+
+	function state:forget_window(win)
+		away[win] = nil
+	end
 	function state:save()
+		self.replay = self.replay + 1
 		self.ready = false
 		-- A newer reset supersedes an in-flight replay, but must not replace
 		-- the original anchors with the temporarily cleared native buffer.
@@ -98,7 +151,7 @@ function M.new(buf)
 		local input = vim.api.nvim_get_mode().mode:sub(1, 1) == "t"
 		for _, win in ipairs(vim.api.nvim_list_wins()) do
 			if vim.api.nvim_win_get_buf(win) == self.buf and not (win == current and input) then
-				saved[win] = snapshot(win, self.buf)
+				saved[win] = away[win] or snapshot(win, self.buf)
 			end
 		end
 		self.pending = saved
@@ -110,6 +163,7 @@ function M.new(buf)
 		end, 30000)
 	end
 	function state:cancel()
+		away[vim.api.nvim_get_current_win()] = nil
 		if self.pending then
 			self.pending[vim.api.nvim_get_current_win()] = nil
 			if next(self.pending) == nil then
@@ -120,11 +174,14 @@ function M.new(buf)
 	function state:restore(from_update)
 		self.ready = true
 		local saved = self.pending
+		local replay = self.replay
 		if not saved then
 			return
 		end
 		vim.schedule(function()
-			if self.pending ~= saved or not vim.api.nvim_buf_is_valid(self.buf) then
+			-- A following resize can start before this callback runs. Both
+			-- replays share the anchor, but only the latest may consume it.
+			if self.replay ~= replay or self.pending ~= saved or not vim.api.nvim_buf_is_valid(self.buf) then
 				return
 			end
 			local lines = vim.api.nvim_buf_get_lines(self.buf, 0, -1, false)
