@@ -460,6 +460,20 @@ impl Grid {
         }
     }
 
+    /// Cursor motion starts at the last glyph's lead column when the next
+    /// printable character would otherwise wrap.
+    pub fn resolve_wrap_for_motion(&mut self) {
+        if self.pos.col >= self.size.cols() {
+            self.cancel_pending_wrap();
+            if self
+                .drawing_cell(self.pos)
+                .is_some_and(crate::Cell::is_wide_continuation)
+            {
+                self.pos.col = self.pos.col.saturating_sub(1);
+            }
+        }
+    }
+
     pub fn cancel_saved_pending_wrap(&mut self) {
         if self.saved_pos.col >= self.size.cols() {
             self.saved_pos.col = self.size.cols() - 1;

@@ -282,6 +282,27 @@ fn continuation_cell_cursor_offsets_recover_after_one_column_compression() {
 }
 
 #[test]
+fn vertical_motion_after_the_right_margin_stays_on_the_target_row() {
+    for (line, column) in [("abcd", 3), ("あい", 2)] {
+        for (motion, row) in
+            [("\n", 2), ("\x1b[A", 0), ("\x1b[B", 2), ("\x1b[4d", 3)]
+        {
+            let mut parser = Parser::new(
+                NonZeroU16::new(4).unwrap(),
+                NonZeroU16::new(4).unwrap(),
+                8,
+            );
+            parser.process(format!("\x1b[2;1H{line}{motion}Z").as_bytes());
+            assert_eq!(
+                parser.screen().cell(row, column).unwrap().contents(),
+                "Z"
+            );
+            assert_eq!(parser.screen().scrollback_rows(), 0);
+        }
+    }
+}
+
+#[test]
 fn decawm_disabled_overwrites_the_right_margin_without_scrolling() {
     let mut parser = Parser::new(
         NonZeroU16::new(2).unwrap(),
