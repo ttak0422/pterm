@@ -22,5 +22,6 @@ export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
 export XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
 export NVIM_LOG_FILE="$work/nvim.log"
 cd "${PTERM_REPO_SOURCE:?Run this test from nix develop .#integration}"
+timeout --kill-after=5s 60s nvim --headless -u NONE -i NONE -l tests/neovim_view_regressions.lua
 timeout --kill-after=5s 60s nvim --headless -u NONE -i NONE -c 'luafile tests/neovim_cursor_regressions.lua'
 timeout --kill-after=5s 60s nvim --headless -u NONE -i NONE -l tests/neovim_grep_live_regressions.lua

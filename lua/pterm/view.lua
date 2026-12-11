@@ -97,7 +97,7 @@ local function apply(win, anchor, row)
 end
 
 function M.new(buf)
-	local state = { buf = buf, pending = nil }
+	local state = { buf = buf, pending = nil, replay = 0 }
 	local away = {}
 
 	function state:leave_tab()
@@ -139,6 +139,7 @@ function M.new(buf)
 		away[win] = nil
 	end
 	function state:save()
+		self.replay = self.replay + 1
 		self.ready = false
 		-- A newer reset supersedes an in-flight replay, but must not replace
 		-- the original anchors with the temporarily cleared native buffer.
@@ -173,11 +174,14 @@ function M.new(buf)
 	function state:restore(from_update)
 		self.ready = true
 		local saved = self.pending
+		local replay = self.replay
 		if not saved then
 			return
 		end
 		vim.schedule(function()
-			if self.pending ~= saved or not vim.api.nvim_buf_is_valid(self.buf) then
+			-- A following resize can start before this callback runs. Both
+			-- replays share the anchor, but only the latest may consume it.
+			if self.replay ~= replay or self.pending ~= saved or not vim.api.nvim_buf_is_valid(self.buf) then
 				return
 			end
 			local lines = vim.api.nvim_buf_get_lines(self.buf, 0, -1, false)
