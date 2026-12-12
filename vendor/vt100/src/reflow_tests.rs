@@ -424,9 +424,8 @@ fn autowrap_mode_survives_snapshot_save_restore_and_resets_on_ris() {
 
 #[test]
 fn joined_emoji_keep_one_cell_pair_across_chunks_and_reflow() {
-    for emoji in [
-        "👩‍💻", "👩🏽‍💻", "👩‍👩‍👧‍👦", "👨‍⚕️", "🏃‍♀️", "👩‍❤️‍👨", "👁️‍🗨️",
-    ] {
+    for emoji in ["👩‍💻", "👩🏽‍💻", "👩‍👩‍👧‍👦", "👨‍⚕️", "🏃‍♀️", "👩‍❤️‍👨", "👁️‍🗨️"]
+    {
         let mut parser = Parser::default();
         for byte in emoji.as_bytes() {
             parser.process(core::slice::from_ref(byte));
