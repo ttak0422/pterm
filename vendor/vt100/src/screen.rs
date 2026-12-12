@@ -678,6 +678,15 @@ impl Screen {
         );
     }
 
+    /// Returns the zero-based cursor cell for display and position reports.
+    /// During pending wrap this stays on the last glyph's leading column,
+    /// even if that glyph has since been erased. Reading it preserves wrap.
+    #[must_use]
+    pub fn physical_cursor_position(&self) -> (u16, u16) {
+        let grid = self.grid();
+        (grid.pos().row, grid.cursor_col())
+    }
+
     /// Returns the current cursor position of the terminal.
     ///
     /// The return value will be (row, col).

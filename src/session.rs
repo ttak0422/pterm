@@ -1033,8 +1033,7 @@ fn build_canonical_view(
     bytes.extend_from_slice(screen.attributes_formatted().as_bytes());
     // cursor_state_formatted can repaint a cell to recreate pending wrap.
     // A view cursor must only position, and must stay inside its viewport.
-    let (cursor_row, cursor_col) = screen.cursor_position();
-    let cursor_col = cursor_col.min(screen.size().1.get().saturating_sub(1));
+    let (cursor_row, cursor_col) = screen.physical_cursor_position();
     let cursor_visible = !screen.hide_cursor() && cursor_row < view_rows && cursor_col < view_cols;
     bytes.extend_from_slice(
         format!(
@@ -1152,8 +1151,7 @@ fn build_cached_canonical_view(
     bytes.extend_from_slice(screen.attributes_formatted().as_bytes());
     // cursor_state_formatted can repaint a cell to recreate pending wrap.
     // A view cursor must only position, and must stay inside its viewport.
-    let (cursor_row, cursor_col) = screen.cursor_position();
-    let cursor_col = cursor_col.min(screen.size().1.get().saturating_sub(1));
+    let (cursor_row, cursor_col) = screen.physical_cursor_position();
     let cursor_visible = !screen.hide_cursor() && cursor_row < view_rows && cursor_col < view_cols;
     bytes.extend_from_slice(
         format!(
@@ -1450,13 +1448,13 @@ impl vt100::Callbacks for SessionCallbacks {
                 Some(6) => {
                     // Capture the canonical cursor when queried, before any
                     // following output in this read advances it. Pending wrap
-                    // is reported at the last real cell, never width + 1.
-                    let (row, col) = screen.cursor_position();
+                    // uses the same leading column as the rendered cursor.
+                    let (row, col) = screen.physical_cursor_position();
                     let response = format!(
                         "\x1b[{}{};{}R",
                         if i1.is_some() { "?" } else { "" },
                         row + 1,
-                        col.min(screen.size().1.get() - 1) + 1
+                        col + 1
                     );
                     self.push_terminal_response(response.as_bytes());
                     return;
@@ -2572,6 +2570,50 @@ mod tests {
         assert!(restored.contains("middle"));
         assert!(restored.contains("newest"));
         assert_eq!(source.screen().scrollback(), 0);
+    }
+
+    #[test]
+    fn margin_emoji_wraps_only_the_following_character() {
+        let mut source = parser(3, 4);
+        for byte in "ab👨‍⚕️!".as_bytes() {
+            source.process(&[*byte]);
+        }
+        assert_eq!(source.screen().cell(0, 2).unwrap().contents(), "👨‍⚕️");
+        assert_eq!(source.screen().cell(1, 0).unwrap().contents(), "!");
+        assert_eq!(source.screen().cursor_position(), (1, 1));
+    }
+
+    #[test]
+    fn margin_wide_cursor_agrees_across_views_queries_and_motion() {
+        let mut source = vt100::Parser::new_with_callbacks(
+            NonZeroU16::new(3).unwrap(),
+            NonZeroU16::new(4).unwrap(),
+            100,
+            SessionCallbacks::default(),
+        );
+        let mut client = parser(3, 4);
+        let mut cache = None;
+        for (input, previous) in [("abあ", None), ("\x1b[K", Some(false))] {
+            source.process(input.as_bytes());
+            source.process(b"\x1b[6n\x1b[?6n");
+            assert_eq!(
+                std::mem::take(&mut source.callbacks_mut().terminal_responses),
+                b"\x1b[1;3R\x1b[?1;3R"
+            );
+            client.process(&build_cached_canonical_view(
+                source.screen_mut(),
+                4,
+                3,
+                previous,
+                0,
+                &mut cache,
+                &[],
+            ));
+            assert_eq!(client.screen().cursor_position(), (0, 2));
+            assert_eq!(source.screen().cursor_position(), (0, 4));
+        }
+        source.process(b"\nZ");
+        assert_eq!(source.screen().cell(1, 2).unwrap().contents(), "Z");
     }
 
     #[test]
