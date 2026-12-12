@@ -33,6 +33,11 @@ Local changes:
   baseline on resize or terminal reset. A terminal reset resets the archive
   counter and increments the independent `reset_generation()` epoch, including
   resets followed by new output within a single parser input batch.
+- Probe VS16 presentation for text-default ZWJ components before wrapping,
+  including when the selector arrives in a later read. Store only input bytes.
+- Expose `Screen::physical_cursor_position()` for managed views and cursor
+  reports. It uses the same pending-wrap column as cursor edits while
+  preserving the logical position returned by `cursor_position()`.
 - Expose `Cell::natural_width()` so a clipped renderer can show a placeholder
   for compressed wide glyphs without discarding their original contents.
 

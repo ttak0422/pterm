@@ -484,7 +484,7 @@ impl Grid {
         }
     }
 
-    fn cursor_col(&self) -> u16 {
+    pub(crate) fn cursor_col(&self) -> u16 {
         if self.pos.col >= self.size.cols() {
             self.size.cols().saturating_sub(self.last_print_width)
         } else {

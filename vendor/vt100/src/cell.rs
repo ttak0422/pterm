@@ -135,14 +135,29 @@ impl Cell {
         {
             return false;
         }
-        let mut bytes = [0; CONTENT_BYTES + 4];
+        if before.width() != 2 {
+            return false;
+        }
+        const VS16: char = '\u{fe0f}';
+        let mut bytes = [0; CONTENT_BYTES + 4 + VS16.len_utf8()];
         bytes[..before.len()].copy_from_slice(before.as_bytes());
         let end =
             before.len() + c.encode_utf8(&mut bytes[before.len()..]).len();
         // Both pieces were encoded as UTF-8. unicode-width recognizes
         // presentation sequences but leaves unrelated neighbors separate.
         let joined = core::str::from_utf8(&bytes[..end]).unwrap();
-        before.width() == 2 && joined.width() == 2
+        if joined.width() == 2 {
+            return true;
+        }
+        // Text-default emoji components (e.g. the medical symbol in 👨‍⚕️)
+        // can arrive in a separate read from VS16. Probe emoji presentation
+        // before printing the component could wrap and archive the row.
+        // Only store the selector if it actually arrives.
+        if !before.ends_with('\u{200d}') || c.width() != Some(1) {
+            return false;
+        }
+        let end = end + VS16.encode_utf8(&mut bytes[end..]).len();
+        core::str::from_utf8(&bytes[..end]).unwrap().width() == 2
     }
 
     pub(crate) fn clear(&mut self, attrs: crate::attrs::Attrs) {
