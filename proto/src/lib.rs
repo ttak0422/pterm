@@ -47,7 +47,7 @@ pub mod client {
     pub const HELLO: u8 = 0x07;
 
     /// Request full contents (scrollback + visible screen).
-    /// Payload: empty for plain text, or [full_text_flags::ANSI] for SGR.
+    /// Payload: empty for plain text, or [`crate::full_text_flags::ANSI`] for SGR.
     /// Older daemons ignore the optional payload and return plain text.
     pub const FULL_TEXT: u8 = 0x08;
 
@@ -150,7 +150,7 @@ pub mod server {
     pub const CONTEXT: u8 = 0x8a;
 }
 
-/// Encode a framed message into a Vec<u8>.
+/// Encode a framed message into a `Vec<u8>`.
 pub fn encode(msg_type: u8, payload: &[u8]) -> Vec<u8> {
     let len = payload.len() as u32;
     let mut buf = Vec::with_capacity(HEADER_SIZE + payload.len());

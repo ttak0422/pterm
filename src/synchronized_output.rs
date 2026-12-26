@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn strings_do_not_start_or_end_updates() {
-        for opener in [b']', b'P', b'_', b'^', b'X'] {
+        for opener in *b"]P_^X" {
             let mut bytes = vec![0x1b, opener];
             bytes.extend_from_slice(BEGIN);
             bytes.extend_from_slice(b"data\x1b\\");
@@ -355,7 +355,7 @@ mod tests {
             output.push(END);
             assert_eq!(drain(&mut output).concat(), [BEGIN, END].concat());
         }
-        for opener in [b'P', b'_', b'^', b'X'] {
+        for opener in *b"P_^X" {
             let mut output = SynchronizedOutput::default();
             let mut bytes = vec![0x1b, opener, 7];
             bytes.extend_from_slice(BEGIN);
