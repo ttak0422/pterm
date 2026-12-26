@@ -68,6 +68,9 @@ Key behavior:
 3. `pterm open` attaches if the session exists, or creates it and then attaches in one process
 4. this single-process `open` path avoids the timing gap between daemon creation and bridge connection that previously caused wrong-size initial snapshots
 
+- `:Pterm attach <name>` focuses an existing buffer or runs `pterm attach` for
+  a session created elsewhere. A missing session stays missing, even if the
+  process exits between checking the socket and starting the bridge.
 - attach uses a fresh buffer because `jobstart(..., { term = true })` requires an unmodified current buffer.
 - closing/deleting the pterm buffer detaches only; it does not kill the daemon session.
 - `flush_resize()` invokes the one-shot `pterm resize` controller. Focus and layout

@@ -36,6 +36,30 @@ impl Drop for TestDir {
     }
 }
 
+#[test]
+fn skill_prints_the_bundled_file_without_creating_a_socket_directory() {
+    let dir = TestDir::new();
+    let output = dir
+        .command()
+        .current_dir(&dir.0)
+        .arg("--skill")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, include_bytes!("../skills/pterm/SKILL.md"));
+    assert!(!dir.0.join("sessions").exists());
+}
+
+#[test]
+fn skill_rejects_extra_arguments_without_printing_a_partial_file() {
+    let dir = TestDir::new();
+    let output = dir.command().args(["--skill", "new"]).output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: pterm --skill"));
+}
+
 fn accept_child(listener: &UnixListener, child: &mut Child) -> Result<UnixStream, String> {
     let mut accept = || -> std::io::Result<UnixStream> {
         listener.set_nonblocking(true)?;

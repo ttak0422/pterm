@@ -11,6 +11,9 @@ Processes survive Neovim restarts. Terminal rendering is delegated to Neovim's n
 pterm new mysession
 pterm new mysession -- /bin/zsh        # custom command
 
+# Print the agent skill bundled with this binary
+pterm --skill
+
 # Attach bridge mode (for terminal clients)
 pterm attach mysession
 
@@ -61,11 +64,38 @@ pterm kill parent          # kills parent and parent/child
 pterm kill-exact parent    # kills only parent, leaving parent/child running
 ```
 
+## Agent skill
+
+An agent can start a process before you open Neovim, check the screen, and
+give you a command to take over the same terminal. In a project with a
+`dev` script, the agent can launch the server under a fresh session name.
+
+```sh
+pterm new ai/demo/web -- npm run dev
+```
+
+`new` returns the daemon's details while the program starts. Once the socket
+appears, the agent can check `pterm snapshot-text ai/demo/web` and verify
+the service is ready. Run `:Pterm attach ai/demo/web` in Neovim to take over.
+If the session has ended, the command reports the missing session and leaves
+your current buffer in place.
+
+To use the [pterm skill](skills/pterm/SKILL.md), give the agent access to
+`pterm` on `PATH` and ask it to read `pterm --skill`. The command writes the
+complete skill to stdout, including its YAML front matter. You can also copy
+`skills/pterm` into your agent's skills directory and refresh it on upgrades.
+
+With Nix, add `inputs.pterm.packages.${system}.pterm-daemon` to the agent's
+environment. The Neovim plugin bundles a binary for its own use. Both clients
+need the same user and socket directory. If you set `socket_dir` in Neovim,
+set `PTERM_SOCKET_DIR` to that directory for the agent.
+
 ## Neovim Usage
 
 ```vim
 :Pterm new dev      " opens/creates named session
 :Pterm new dev zsh  " opens/creates session with custom command
+:Pterm attach dev   " opens an existing session only
 :Pterm list         " list sessions
 :Pterm redraw dev   " redraw a session
 :Pterm dump dev     " open diagnostic state dump as JSON
@@ -257,8 +287,9 @@ nix develop .#integration -c bash tests/run-integration.sh
 `vim.yml` defines the Neovim APIs used here, including argument checks. Extend it
 when adding API calls. Selene also runs in the pre-commit check; `nix flake check`
 includes that check and the mocked headless Neovim plugin regressions.
-The integration command runs the Rust CLI socket tests and the real Neovim
-Telescope grep test with disposable daemon sessions. CI runs both commands.
+The integration command runs the Rust CLI socket tests, CLI-to-Neovim
+handoff, and real Neovim Telescope grep with disposable daemon sessions.
+CI runs both commands.
 The integration tests run outside the Nix build sandbox to exercise the host
 Unix socket ownership checks. The resize and tig fixtures in
 `tests/neovim_resize_regressions.lua` and `tests/neovim_tig_regressions.lua`
