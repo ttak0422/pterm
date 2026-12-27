@@ -14,7 +14,7 @@ pub struct Pty {
 impl Pty {
     /// Fork a child process connected to a new pty.
     /// `cmd` is the command to execute (e.g., "/bin/bash").
-    /// `args` are the arguments (argv[0] should be the command name).
+    /// `args` are the arguments (`argv[0]` should be the command name).
     /// `cols` and `rows` set the initial terminal size.
     ///
     /// # Errors

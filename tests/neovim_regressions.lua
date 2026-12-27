@@ -158,10 +158,32 @@ check("configured socket directory and shell reach every subprocess", function()
 	assert(vim.env.SHELL == inherited_shell, "setup changed the editor's global shell")
 end)
 pterm.detach("custom")
-vim.fn.delete(socket_root, "rf")
 vim.wait(10)
 
 local notify = vim.notify
+check("attach needs one existing session and never creates a replacement", function()
+	local original = vim.api.nvim_get_current_buf()
+	local job = next_job
+	local error_message
+	-- selene: allow(incorrect_standard_library_use)
+	vim.notify = function(message, level)
+		if level == vim.log.levels.ERROR then
+			error_message = message
+		end
+	end
+	for _, args in ipairs({ "", " ../outside", " custom extra", " gone" }) do
+		error_message = nil
+		vim.cmd("Pterm attach" .. args)
+		assert(error_message, "missing error for attach" .. args)
+		assert(next_job == job, "attach" .. args .. " started a job")
+		assert(vim.api.nvim_get_current_buf() == original, "attach" .. args .. " switched buffers")
+	end
+	assert(error_message:find("gone", 1, true), "missing session was not identified")
+end)
+-- selene: allow(incorrect_standard_library_use)
+vim.notify = notify
+vim.fn.delete(socket_root, "rf")
+
 check("failed kills preserve the live connection and report failure", function()
 	local result = { code = 1, stdout = "", stderr = "permission denied" }
 	-- selene: allow(incorrect_standard_library_use)

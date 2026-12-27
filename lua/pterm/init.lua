@@ -606,10 +606,10 @@ local function start_terminal(session_name, cmd)
 	initialize_mouse_listener()
 	teardown_connection(session_name)
 
-	-- Clean up any stale buffer with the same name from a previous connection
+	-- bufnr() can return a partial match, e.g. web-other when attaching web.
 	local buf_name = "pterm://" .. session_name
 	local existing = vim.fn.bufnr(buf_name)
-	if existing ~= -1 then
+	if existing ~= -1 and vim.api.nvim_buf_get_name(existing) == buf_name then
 		pcall(vim.api.nvim_buf_delete, existing, { force = true })
 	end
 
@@ -812,6 +812,22 @@ local function start_terminal(session_name, cmd)
 	vim.cmd("startinsert")
 end
 
+-- Revisiting a connected session should preserve the user's reading position.
+local function focus_connected_session(session_name)
+	local conn = connections[session_name]
+	if not conn then
+		return false
+	end
+	if not vim.api.nvim_buf_is_valid(conn.buf) then
+		teardown_connection(session_name)
+		return false
+	end
+	vim.api.nvim_set_current_buf(conn.buf)
+	configure_views(conn.buf)
+	resize_active_window(session_name, true)
+	return true
+end
+
 --- Open or attach to a session.
 --- If session exists, attach. Otherwise create new.
 --- Uses `pterm open` which handles both creation and attachment in a single
@@ -825,22 +841,8 @@ function M.open(session_name, args)
 		return
 	end
 
-	-- Already connected?
-	if connections[session_name] then
-		-- Switch to existing buffer
-		local conn = connections[session_name]
-		if vim.api.nvim_buf_is_valid(conn.buf) then
-			vim.api.nvim_set_current_buf(conn.buf)
-			configure_views(conn.buf)
-			resize_active_window(session_name, true)
-			-- Reopening a connected session is navigation, not a request to
-			-- enter terminal input. Preserve the normal-mode reading position;
-			-- users can explicitly press i/a to resume input at the PTY cursor.
-			return
-		else
-			-- Buffer was closed, clean up
-			teardown_connection(session_name)
-		end
+	if focus_connected_session(session_name) then
+		return
 	end
 
 	local bin = find_binary()
@@ -1076,7 +1078,7 @@ end
 function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 
-	local pterm_subcommands = { "new", "list", "redraw", "dump", "kill" }
+	local pterm_subcommands = { "new", "attach", "list", "redraw", "dump", "kill" }
 
 	local function complete_values(values, arg_lead)
 		if not arg_lead or arg_lead == "" then
@@ -1113,6 +1115,7 @@ function M.setup(opts)
 
 		local subcommand = words[1]
 		local session_subcommand = subcommand == "new"
+			or subcommand == "attach"
 			or subcommand == "redraw"
 			or subcommand == "dump"
 			or subcommand == "kill"
@@ -1158,7 +1161,7 @@ function M.setup(opts)
 	vim.api.nvim_create_user_command("Pterm", function(cmd_opts)
 		local subcommand = cmd_opts.fargs[1]
 		if not subcommand or subcommand == "" then
-			vim.notify("Usage: :Pterm <new|list|redraw|dump|kill> ...", vim.log.levels.ERROR)
+			vim.notify("Usage: :Pterm <" .. table.concat(pterm_subcommands, "|") .. "> ...", vim.log.levels.ERROR)
 			return
 		end
 
@@ -1168,6 +1171,13 @@ function M.setup(opts)
 				return
 			end
 			M.open(session_name, vim.list_slice(cmd_opts.fargs, 2))
+		elseif subcommand == "attach" then
+			local session_name = cmd_opts.fargs[2]
+			if #cmd_opts.fargs ~= 2 or not safe_session_name(session_name) then
+				vim.notify("Usage: :Pterm attach <session>", vim.log.levels.ERROR)
+			elseif not focus_connected_session(session_name) then
+				M.attach(session_name)
+			end
 		elseif subcommand == "list" then
 			list_sessions()
 		elseif subcommand == "redraw" then

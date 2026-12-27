@@ -43,6 +43,7 @@ Usage:
   pterm snapshot-ansi <session-name>
                # print snapshot of current screen with ANSI colors/attributes
   pterm socket <session-name>   # print socket path
+  pterm --skill                # print the bundled agent skill as Markdown
 
 Session names may contain '/' for hierarchical sessions:
   pterm new    parent
@@ -559,6 +560,13 @@ fn main() {
             pterm_proto::server::SNAPSHOT_ANSI,
         ),
         "socket" => cmd_socket(&args[2..]),
+        "--skill" if args.len() == 2 => io::stdout()
+            .lock()
+            .write_all(include_bytes!("../skills/pterm/SKILL.md")),
+        "--skill" => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: pterm --skill",
+        )),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
