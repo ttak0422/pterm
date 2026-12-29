@@ -1,19 +1,7 @@
 # Known deslop-please findings. Remove entries as they are resolved.
-field-leak pterm::input::Scanner::pending
-field-leak pterm::session::Session::exited
-field-leak pterm::session::Session::pty
-field-leak pterm::session::SessionCallbacks::kitty_keyboard_states
-field-leak pterm::session::SessionCallbacks::passthrough_sequences
 long-file src/server.rs
 long-file src/session.rs
 time-in-test pterm::accept_child
-time-in-test pterm::bridge::history_reset_tests::completed_ack_clears_the_deadline_and_next_reset_gets_a_fresh_one
-time-in-test pterm::bridge::history_reset_tests::mouse_origin_during_blank_history_reset_is_invalidated
-time-in-test pterm::bridge::history_reset_tests::ordinary_escape_input_is_not_eaten_by_reset_handshake
-time-in-test pterm::bridge::history_reset_tests::ordinary_or_invalid_views_do_not_start_reset_waiting
-time-in-test pterm::bridge::history_reset_tests::repeated_resizes_keep_only_latest_replacement_before_ack
-time-in-test pterm::bridge::history_reset_tests::replacement_waits_for_split_ack_and_preserves_keyboard_input
-time-in-test pterm::bridge::history_reset_tests::reset_expires_at_the_original_deadline_after_replacement
 time-in-test pterm::bridge_and_query_reject_oversized_response_headers_without_payload
 time-in-test pterm::bridge_keeps_input_and_resize_responsive_with_stopped_stdout
 time-in-test pterm::bridge_keeps_tui_alive_under_terminal_output_backpressure
@@ -22,14 +10,7 @@ time-in-test pterm::managed_bridge_bounds_hello_ack_wait_for_an_old_daemon
 time-in-test pterm::server::tests::blocked_pty_input_is_bounded_and_does_not_block_queries
 time-in-test pterm::server::tests::child_exit_drains_final_output_before_exit_frame
 time-in-test pterm::server::tests::history_replay_sent_once_before_initial_snapshot
-time-in-test pterm::server::tests::managed_synchronized_redraw_never_publishes_partial_views
 time-in-test pterm::server::tests::read_frames_until
 time-in-test pterm::server::tests::resize_does_not_drop_queued_diagnostic_response
 time-in-test pterm::server::tests::resize_during_output_backlog_keeps_frame_stream_valid
-time-in-test pterm::session::tests::managed_frames_are_synchronized_and_application_sync_is_bounded
 time-in-test pterm::session::tests::measure_incremental_view_updates
-time-in-test pterm::synchronized_output::tests::every_fragment_size_preserves_one_completed_update
-time-in-test pterm::synchronized_output::tests::incomplete_prefix_is_bounded_and_transparent
-time-in-test pterm::synchronized_output::tests::poll_uses_remaining_deadline
-time-in-test pterm::synchronized_output::tests::size_limit_and_timeout_preserve_all_bytes_and_resume
-time-in-test pterm::synchronized_output::tests::timeout_is_not_extended_by_data_or_repeated_begin

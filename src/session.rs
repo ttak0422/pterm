@@ -289,6 +289,76 @@ impl SessionCallbacks {
         }
     }
 
+    fn snapshot_prefix(&self, alternate_screen: bool) -> Vec<u8> {
+        let mut prefix = Vec::new();
+
+        // Rebuild the window title stack so subsequent ESC[23;0t restores work
+        // correctly after snapshot replay.
+        for stacked_title in &self.window_title_stack {
+            prefix.extend_from_slice(b"\x1b]2;");
+            prefix.extend_from_slice(stacked_title.as_bytes());
+            prefix.extend_from_slice(b"\x1b\\");
+            prefix.extend_from_slice(b"\x1b[22;0t");
+        }
+
+        if let Some(title) = self.window_title.as_ref() {
+            prefix.extend_from_slice(b"\x1b]2;");
+            prefix.extend_from_slice(title.as_bytes());
+            prefix.extend_from_slice(b"\x1b\\");
+        }
+        self.kitty_keyboard_states.main.append_snapshot(&mut prefix);
+        if alternate_screen {
+            prefix.extend_from_slice(b"\x1b[?1049h");
+            self.kitty_keyboard_states
+                .alternate
+                .append_snapshot(&mut prefix);
+        }
+        if self.focus_tracking {
+            prefix.extend_from_slice(b"\x1b[?1004h");
+        }
+        if self.synchronized_output {
+            prefix.extend_from_slice(b"\x1b[?2026h");
+        }
+        if let Some(uri) = self.hyperlink_uri.as_ref() {
+            prefix.extend_from_slice(b"\x1b]8;;");
+            prefix.extend_from_slice(uri.as_bytes());
+            prefix.extend_from_slice(b"\x1b\\");
+        }
+
+        prefix
+    }
+
+    /// Replay state needed for input and presentation without replaying raw
+    /// passthrough commands (which can query, resize windows, or copy clipboard
+    /// data every time an unrelated screen cell changes).
+    fn append_canonical_tracked_state(&self, out: &mut Vec<u8>, screen: &vt100::Screen) {
+        if let Some(title) = &self.window_title {
+            out.extend_from_slice(b"\x1b]2;");
+            out.extend_from_slice(title.as_bytes());
+            out.extend_from_slice(b"\x1b\\");
+        }
+        let keyboard = if screen.alternate_screen() {
+            &self.kitty_keyboard_states.alternate
+        } else {
+            &self.kitty_keyboard_states.main
+        };
+        KittyKeyboardState::push_set_mode(out, keyboard.flags);
+        out.extend_from_slice(if self.focus_tracking {
+            b"\x1b[?1004h"
+        } else {
+            b"\x1b[?1004l"
+        });
+        if let Some(blink) = self
+            .passthrough_sequences
+            .iter()
+            .rev()
+            .find(|seq| seq.as_slice() == b"\x1b[?12h" || seq.as_slice() == b"\x1b[?12l")
+        {
+            out.extend_from_slice(blink);
+        }
+        out.extend_from_slice(format!("\x1b[{} q", cursor_shape(screen)).as_bytes());
+    }
+
     fn passthrough_sequences_formatted(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.passthrough_bytes);
         for seq in &self.passthrough_sequences {
@@ -663,45 +733,7 @@ fn cursor_shape(screen: &vt100::Screen) -> u8 {
 fn build_snapshot(screen: &vt100::Screen, callbacks: &SessionCallbacks) -> Vec<u8> {
     let passthrough = callbacks.passthrough_sequences_formatted();
     let mut snapshot = screen.state_formatted().into_bytes();
-    let mut prefix = Vec::new();
-
-    // Rebuild the window title stack so subsequent ESC[23;0t restores work
-    // correctly after snapshot replay.
-    for stacked_title in &callbacks.window_title_stack {
-        prefix.extend_from_slice(b"\x1b]2;");
-        prefix.extend_from_slice(stacked_title.as_bytes());
-        prefix.extend_from_slice(b"\x1b\\");
-        prefix.extend_from_slice(b"\x1b[22;0t");
-    }
-
-    if let Some(title) = callbacks.window_title.as_ref() {
-        prefix.extend_from_slice(b"\x1b]2;");
-        prefix.extend_from_slice(title.as_bytes());
-        prefix.extend_from_slice(b"\x1b\\");
-    }
-    callbacks
-        .kitty_keyboard_states
-        .main
-        .append_snapshot(&mut prefix);
-    if screen.alternate_screen() {
-        prefix.extend_from_slice(b"\x1b[?1049h");
-        callbacks
-            .kitty_keyboard_states
-            .alternate
-            .append_snapshot(&mut prefix);
-    }
-    if callbacks.focus_tracking {
-        prefix.extend_from_slice(b"\x1b[?1004h");
-    }
-    if callbacks.synchronized_output {
-        prefix.extend_from_slice(b"\x1b[?2026h");
-    }
-    if let Some(uri) = callbacks.hyperlink_uri.as_ref() {
-        prefix.extend_from_slice(b"\x1b]8;;");
-        prefix.extend_from_slice(uri.as_bytes());
-        prefix.extend_from_slice(b"\x1b\\");
-    }
-
+    let mut prefix = callbacks.snapshot_prefix(screen.alternate_screen());
     if !prefix.is_empty() {
         prefix.append(&mut snapshot);
         snapshot = prefix;
@@ -1191,41 +1223,6 @@ fn build_cached_canonical_view(
     frame
 }
 
-/// Replay state needed for input and presentation without replaying raw
-/// passthrough commands (which can query, resize windows, or copy clipboard
-/// data every time an unrelated screen cell changes).
-fn append_canonical_tracked_state(
-    out: &mut Vec<u8>,
-    screen: &vt100::Screen,
-    callbacks: &SessionCallbacks,
-) {
-    if let Some(title) = &callbacks.window_title {
-        out.extend_from_slice(b"\x1b]2;");
-        out.extend_from_slice(title.as_bytes());
-        out.extend_from_slice(b"\x1b\\");
-    }
-    let keyboard = if screen.alternate_screen() {
-        &callbacks.kitty_keyboard_states.alternate
-    } else {
-        &callbacks.kitty_keyboard_states.main
-    };
-    KittyKeyboardState::push_set_mode(out, keyboard.flags);
-    out.extend_from_slice(if callbacks.focus_tracking {
-        b"\x1b[?1004h"
-    } else {
-        b"\x1b[?1004l"
-    });
-    if let Some(blink) = callbacks
-        .passthrough_sequences
-        .iter()
-        .rev()
-        .find(|seq| seq.as_slice() == b"\x1b[?12h" || seq.as_slice() == b"\x1b[?12l")
-    {
-        out.extend_from_slice(blink);
-    }
-    out.extend_from_slice(format!("\x1b[{} q", cursor_shape(screen)).as_bytes());
-}
-
 /// Render the scrollback history (everything above the live screen) as a raw
 /// escape-sequence stream suitable for sequential replay into a terminal.
 ///
@@ -1570,10 +1567,10 @@ impl vt100::Callbacks for SessionCallbacks {
 
 pub struct Session {
     pub name: String,
-    pub pty: Pty,
+    pty: Pty,
     parser: vt100::Parser<SessionCallbacks>,
     output_filter: TerminalOutputFilter,
-    pub exited: Option<i32>,
+    exited: Option<i32>,
 }
 
 #[derive(Default)]
@@ -1825,18 +1822,28 @@ impl Session {
         self.parser.callbacks().synchronized_output
     }
 
-    /// A broken/exiting application must not freeze managed viewers forever.
-    /// Repeated begin markers do not extend this one-second safety deadline.
-    pub fn expire_synchronized_output(&mut self, now: Instant, force: bool) {
-        let callbacks = self.parser.callbacks_mut();
-        if force
-            || callbacks
-                .synchronized_output_started
-                .is_some_and(|start| now.saturating_duration_since(start) >= Duration::from_secs(1))
+    /// Repeated begin markers do not extend the one-second safety deadline.
+    pub fn synchronized_output_deadline(&self) -> Option<Instant> {
+        self.parser
+            .callbacks()
+            .synchronized_output_started
+            .map(|start| start + Duration::from_secs(1))
+    }
+
+    pub fn expire_synchronized_output(&mut self, now: Instant) {
+        if self
+            .synchronized_output_deadline()
+            .is_some_and(|deadline| now >= deadline)
         {
-            callbacks.synchronized_output = false;
-            callbacks.synchronized_output_started = None;
+            self.finish_synchronized_output();
         }
+    }
+
+    /// Release the last view immediately when the child exits.
+    pub fn finish_synchronized_output(&mut self) {
+        let callbacks = self.parser.callbacks_mut();
+        callbacks.synchronized_output = false;
+        callbacks.synchronized_output_started = None;
     }
 
     #[cfg(test)]
@@ -1853,7 +1860,9 @@ impl Session {
         cache: &mut Option<CanonicalViewCache>,
     ) -> Vec<u8> {
         let mut tracked = Vec::new();
-        append_canonical_tracked_state(&mut tracked, self.parser.screen(), self.parser.callbacks());
+        self.parser
+            .callbacks()
+            .append_canonical_tracked_state(&mut tracked, self.parser.screen());
         let mut view = build_cached_canonical_view(
             self.parser.screen_mut(),
             cols,
@@ -1915,6 +1924,14 @@ impl Session {
         std::mem::take(&mut self.parser.callbacks_mut().canonical_events)
     }
 
+    pub fn child_pid(&self) -> nix::unistd::Pid {
+        self.pty.child_pid
+    }
+
+    pub fn foreground_executable(&self) -> Option<String> {
+        self.pty.foreground_executable()
+    }
+
     /// Get the master fd for polling.
     pub fn master_fd(&self) -> i32 {
         self.pty.master.as_raw_fd()
@@ -1922,34 +1939,31 @@ impl Session {
 
     /// Check if the child process has exited.
     pub fn check_exit(&mut self) -> Option<i32> {
-        if self.exited.is_some() {
-            return self.exited;
+        if self.exited.is_none() {
+            self.exited = match nix::sys::wait::waitpid(
+                self.child_pid(),
+                Some(nix::sys::wait::WaitPidFlag::WNOHANG),
+            ) {
+                Ok(nix::sys::wait::WaitStatus::Exited(_, code)) => Some(code),
+                Ok(nix::sys::wait::WaitStatus::Signaled(_, sig, _)) => Some(128 + sig as i32),
+                _ => None,
+            };
         }
-        match nix::sys::wait::waitpid(
-            self.pty.child_pid,
-            Some(nix::sys::wait::WaitPidFlag::WNOHANG),
-        ) {
-            Ok(nix::sys::wait::WaitStatus::Exited(_, code)) => {
-                self.exited = Some(code);
-                Some(code)
-            }
-            Ok(nix::sys::wait::WaitStatus::Signaled(_, sig, _)) => {
-                let code = 128 + sig as i32;
-                self.exited = Some(code);
-                Some(code)
-            }
-            _ => None,
-        }
+        self.exited
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_child_exit(&mut self, code: i32) {
+        self.exited = Some(code);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        append_canonical_tracked_state, build_cached_canonical_view, build_canonical_view,
-        build_full_text, build_history, build_snapshot, build_snapshot_ansi, build_snapshot_text,
-        dump_screen, push_view_history, BytesDump, KittyKeyboardState, Session, SessionCallbacks,
-        TerminalOutputFilter,
+        build_cached_canonical_view, build_canonical_view, build_full_text, build_history,
+        build_snapshot, build_snapshot_ansi, build_snapshot_text, dump_screen, push_view_history,
+        BytesDump, KittyKeyboardState, Session, SessionCallbacks, TerminalOutputFilter,
     };
     use crate::constants::{DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS};
     use std::collections::VecDeque;
@@ -2487,9 +2501,9 @@ mod tests {
             session.parser.callbacks().synchronized_output_started,
             Some(start)
         );
-        session.expire_synchronized_output(start + Duration::from_millis(999), false);
+        session.expire_synchronized_output(start + Duration::from_millis(999));
         assert!(session.synchronized_output());
-        session.expire_synchronized_output(start + Duration::from_secs(1), false);
+        session.expire_synchronized_output(start + Duration::from_secs(1));
         assert!(!session.synchronized_output());
         assert_eq!(session.parser.callbacks().synchronized_output_started, None);
         session.process_test_output(b"\x1b[?2026h");
@@ -2497,7 +2511,7 @@ mod tests {
         session.process_test_output(b"\x1b[?2026l");
         assert!(!session.synchronized_output());
         session.process_test_output(b"\x1b[?2026h");
-        session.expire_synchronized_output(Instant::now(), true);
+        session.finish_synchronized_output();
         assert!(!session.synchronized_output());
     }
 
@@ -2636,7 +2650,9 @@ mod tests {
         }
         assert_eq!(filtered, b"\x1b[2;4HHELLO");
         let mut view = build_canonical_view(parser.screen_mut(), 12, 6, None, 0);
-        append_canonical_tracked_state(&mut view, parser.screen(), parser.callbacks());
+        parser
+            .callbacks()
+            .append_canonical_tracked_state(&mut view, parser.screen());
         assert!(parser.callbacks().terminal_responses.is_empty());
     }
 
@@ -2654,7 +2670,9 @@ mod tests {
         let events = std::mem::take(&mut parser.callbacks_mut().canonical_events);
         assert_eq!(events, b"\x07\x1bg\x1b]52;c;SGVsbG8=\x1b\\");
         let mut view = build_canonical_view(parser.screen_mut(), 8, 4, None, 0);
-        append_canonical_tracked_state(&mut view, parser.screen(), parser.callbacks());
+        parser
+            .callbacks()
+            .append_canonical_tracked_state(&mut view, parser.screen());
         let view = String::from_utf8_lossy(&view);
         assert!(!view.contains("]52;"));
         assert!(!view.contains("]51;"));
@@ -3569,7 +3587,9 @@ mod tests {
         ] {
             parser.process(input);
             let mut view = build_canonical_view(parser.screen_mut(), 8, 3, None, 0);
-            append_canonical_tracked_state(&mut view, parser.screen(), parser.callbacks());
+            parser
+                .callbacks()
+                .append_canonical_tracked_state(&mut view, parser.screen());
             replay.process(&view);
             assert_eq!(replay.screen().cursor_style(), style);
             assert_eq!(

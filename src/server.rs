@@ -338,8 +338,7 @@ impl Server {
                 self.queue_pty_input(&expired_input)?;
             }
 
-            self.session
-                .expire_synchronized_output(Instant::now(), false);
+            self.session.expire_synchronized_output(Instant::now());
             self.flush_deferred_views();
 
             // Outside a synchronized update, snapshots are sent either:
@@ -352,8 +351,7 @@ impl Server {
                     // The child may have written its final bytes after the
                     // readiness batch above. Drain them before sending EXIT.
                     self.handle_pty_output(&mut pty_buf)?;
-                    self.session
-                        .expire_synchronized_output(Instant::now(), true);
+                    self.session.finish_synchronized_output();
                     self.flush_deferred_views();
                     log::info!("Child exited with code {}", exit_code);
 
@@ -372,7 +370,7 @@ impl Server {
 
             self.refresh_context();
 
-            if self.session.exited.is_some() && self.clients.is_empty() {
+            if self.exit_sent && self.clients.is_empty() {
                 break;
             }
         }
@@ -411,7 +409,7 @@ impl Server {
             return;
         }
 
-        let pid = self.session.pty.child_pid.as_raw();
+        let pid = self.session.child_pid().as_raw();
         let cwd = (cwd_due || fields & proto::context_fields::CWD != 0)
             .then(|| crate::paths::process_cwd(pid))
             .flatten()
@@ -431,7 +429,7 @@ impl Server {
         }
         self.last_context_refresh = Some(Instant::now());
         let foreground = (fields & proto::context_fields::FOREGROUND != 0)
-            .then(|| self.session.pty.foreground_executable())
+            .then(|| self.session.foreground_executable())
             .flatten();
         if self.publish_context(&ContextSnapshot { cwd, foreground }) {
             self.flush_all_clients();
@@ -1667,9 +1665,8 @@ mod tests {
             .process_test_output(b"\x1b[?2026h\x1b[Htimeout");
         server.pending_pty_output.extend_from_slice(b"output");
         server.flush_pty_output();
-        server
-            .session
-            .expire_synchronized_output(Instant::now() + Duration::from_secs(2), false);
+        let deadline = server.session.synchronized_output_deadline().unwrap();
+        server.session.expire_synchronized_output(deadline);
         server.flush_deferred_views();
         let frames = read_frames_until(&mut client, &mut received, |f| {
             f.msg_type == proto::server::VIEW
@@ -1680,9 +1677,7 @@ mod tests {
         // Exit must release the final view before EXIT, without the timeout.
         server.session.process_test_output(b"\x1b[?2026hfinal");
         server.send_view_to_client(0, false);
-        server
-            .session
-            .expire_synchronized_output(Instant::now(), true);
+        server.session.finish_synchronized_output();
         server.flush_deferred_views();
         read_frames_until(&mut client, &mut received, |f| {
             f.msg_type == proto::server::VIEW
@@ -2063,7 +2058,7 @@ mod tests {
             .unwrap();
         // Inject the exit observation without depending on OS-specific PTY
         // close behavior (macOS can wait for unread output before closing).
-        server.session.exited = Some(23);
+        server.session.simulate_child_exit(23);
         let server_thread = std::thread::spawn(move || server.run());
         let frames = read_frames_until(&mut client, &mut Vec::new(), |frame| {
             frame.msg_type == proto::server::EXIT
@@ -2096,7 +2091,7 @@ mod tests {
             &["sh", "-c", "stty raw -echo; exec sleep 30"],
         )
         .unwrap();
-        let pid = session.pty.child_pid;
+        let pid = session.child_pid();
         let mut server = Server::new(&dir, session).unwrap();
         let _writer = std::os::unix::net::UnixStream::connect(dir.join("socket")).unwrap();
         server.accept_client().unwrap();
