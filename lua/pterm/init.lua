@@ -872,6 +872,10 @@ end
 
 --- Attach to an existing session.
 function M.attach(session_name)
+	if focus_connected_session(session_name) then
+		return
+	end
+
 	local sock = socket_path(session_name)
 
 	if vim.uv.fs_stat(sock) == nil then
@@ -1175,7 +1179,7 @@ function M.setup(opts)
 			local session_name = cmd_opts.fargs[2]
 			if #cmd_opts.fargs ~= 2 or not safe_session_name(session_name) then
 				vim.notify("Usage: :Pterm attach <session>", vim.log.levels.ERROR)
-			elseif not focus_connected_session(session_name) then
+			else
 				M.attach(session_name)
 			end
 		elseif subcommand == "list" then
