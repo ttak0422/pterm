@@ -295,6 +295,13 @@ Unix socket ownership checks. The resize and tig fixtures in
 `tests/neovim_resize_regressions.lua` and `tests/neovim_tig_regressions.lua`
 remain opt-in development tests.
 
+For an optional check of the Rust workspace and Python measurement scripts,
+run `./scripts/deslop`. Nix supplies a pinned
+[deslop-please](https://github.com/deterministic-machines/deslop-please).
+Run `./scripts/deslop --all` to include known findings from
+`.deslop-please.allow` (Rust) and `.deslop-python.allow` (Python).
+Remove entries as you fix them. Selene still covers Lua.
+
 ## License
 
 MIT
