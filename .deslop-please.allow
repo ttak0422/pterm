@@ -1,6 +1,4 @@
 # Known deslop-please findings. Remove entries as they are resolved.
-long-file src/server.rs
-long-file src/session.rs
 time-in-test pterm::accept_child
 time-in-test pterm::bridge_and_query_reject_oversized_response_headers_without_payload
 time-in-test pterm::bridge_keeps_input_and_resize_responsive_with_stopped_stdout
