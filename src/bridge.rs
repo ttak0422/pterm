@@ -75,7 +75,7 @@ const HISTORY_RESET_ACK: &[u8] = b"\x1b]51;pterm-history-ready\x07";
 
 #[derive(Default)]
 struct HistoryReset {
-    deadline: Option<Instant>,
+    deadline: Option<Duration>,
     pending: Vec<u8>,
     input_prefix: Vec<u8>,
 }
@@ -89,7 +89,7 @@ impl HistoryReset {
         self.pending.len()
     }
 
-    fn expired(&self, now: Instant) -> bool {
+    fn expired(&self, now: Duration) -> bool {
         self.deadline.is_some_and(|deadline| now >= deadline)
     }
 
@@ -97,7 +97,7 @@ impl HistoryReset {
         &mut self,
         payload: &[u8],
         output: &mut SynchronizedOutput,
-        now: Instant,
+        now: Duration,
     ) -> io::Result<()> {
         let (&flags, bytes) = payload
             .split_first()
@@ -105,23 +105,23 @@ impl HistoryReset {
         if flags & 1 != 0 {
             self.pending.clear();
             if self.deadline.is_none() {
-                output.push(HISTORY_RESET_REQUEST);
+                output.push(HISTORY_RESET_REQUEST, now);
                 self.deadline = Some(now + Duration::from_secs(30));
             }
         }
-        self.queue_bytes(bytes, output);
+        self.queue_bytes(bytes, output, now);
         Ok(())
     }
 
-    fn queue_bytes(&mut self, bytes: &[u8], output: &mut SynchronizedOutput) {
+    fn queue_bytes(&mut self, bytes: &[u8], output: &mut SynchronizedOutput, now: Duration) {
         if self.deadline.is_some() {
             self.pending.extend_from_slice(bytes);
         } else {
-            output.push(bytes);
+            output.push(bytes, now);
         }
     }
 
-    fn input(&mut self, input: &[u8], output: &mut SynchronizedOutput) -> Vec<u8> {
+    fn input(&mut self, input: &[u8], output: &mut SynchronizedOutput, now: Duration) -> Vec<u8> {
         if self.deadline.is_none() {
             return input.to_vec();
         }
@@ -138,9 +138,9 @@ impl HistoryReset {
             if self.input_prefix == HISTORY_RESET_ACK {
                 self.input_prefix.clear();
                 self.deadline = None;
-                output.push(b"\x1b[3J");
-                output.push(&self.pending);
-                output.push(b"\x1b]51;pterm-view-ready\x07");
+                output.push(b"\x1b[3J", now);
+                output.push(&self.pending, now);
+                output.push(b"\x1b]51;pterm-view-ready\x07", now);
                 self.pending.clear();
             }
         }
@@ -153,11 +153,12 @@ fn queue_managed_input(
     reset: &mut HistoryReset,
     output: &mut SynchronizedOutput,
     socket: &mut SendQueue,
+    now: Duration,
 ) {
     for event in events {
         match event {
             InputEvent::Bytes(bytes) => {
-                let bytes = reset.input(&bytes, output);
+                let bytes = reset.input(&bytes, output, now);
                 if !bytes.is_empty() {
                     socket.push(&proto::encode(proto::client::INPUT, &bytes));
                 }
@@ -366,33 +367,32 @@ pub fn run(
     let mut exit_code = 0;
     // Standalone clients detect an old daemon at the first STATE_SYNC. Managed
     // clients must wait for HELLO_ACK: unsolicited STATE_SYNC can precede HELLO.
-    let managed_hello_deadline = Instant::now() + MANAGED_HELLO_TIMEOUT;
+    let started = Instant::now();
     let mut daemon_proto = None;
     let mut proto_checked = false;
     let mut running = true;
     let mut socket_open = true;
     let mut cleanup_queued = false;
     loop {
-        output.expire(Instant::now());
-        if !propagate_resize
-            && daemon_proto.is_none()
-            && running
-            && Instant::now() >= managed_hello_deadline
-        {
+        let now = started.elapsed();
+        output.expire(now);
+        if !propagate_resize && daemon_proto.is_none() && running && now >= MANAGED_HELLO_TIMEOUT {
             return Err(io::Error::new(io::ErrorKind::TimedOut,
                 "daemon did not send HELLO_ACK for managed rendering; restart this session to upgrade"));
         }
-        if input_pending_since.is_some_and(|since: Instant| since.elapsed() >= INPUT_PREFIX_TIMEOUT)
+        if input_pending_since
+            .is_some_and(|since| now.saturating_sub(since) >= INPUT_PREFIX_TIMEOUT)
         {
             queue_managed_input(
                 managed_input.flush_pending(),
                 &mut history_reset,
                 &mut output,
                 &mut send_buf,
+                now,
             );
             input_pending_since = None;
         }
-        if history_reset.expired(Instant::now()) {
+        if history_reset.expired(now) {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "Neovim did not acknowledge the scrollback reset",
@@ -400,7 +400,7 @@ pub fn run(
         }
         if !running && !history_reset.waiting() && !cleanup_queued {
             output.flush();
-            output.push(DETACH_CLEANUP_SEQUENCES);
+            output.push(DETACH_CLEANUP_SEQUENCES, now);
             output.flush();
             cleanup_queued = true;
         }
@@ -456,7 +456,7 @@ pub fn run(
         } else {
             timeout
         };
-        let timeout = output.poll_timeout(timeout, Instant::now());
+        let timeout = output.poll_timeout(timeout, started.elapsed());
         if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) } < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -465,6 +465,7 @@ pub fn run(
             return Err(error);
         }
 
+        let now = started.elapsed();
         if fds[0].revents != 0 {
             match nix::unistd::read(&stdin, &mut stdin_buf) {
                 Ok(0) => {
@@ -473,6 +474,7 @@ pub fn run(
                         &mut history_reset,
                         &mut output,
                         &mut send_buf,
+                        now,
                     );
                     running = false;
                     send_buf.push(&proto::encode(proto::client::DETACH, &[]));
@@ -486,9 +488,10 @@ pub fn run(
                             &mut history_reset,
                             &mut output,
                             &mut send_buf,
+                            now,
                         );
                         if managed_input.has_pending() {
-                            input_pending_since.get_or_insert_with(Instant::now);
+                            input_pending_since.get_or_insert(now);
                         } else {
                             input_pending_since = None;
                         }
@@ -530,18 +533,14 @@ pub fn run(
                         }
                         match frame.msg_type {
                             proto::server::VIEW_EVENT if !propagate_resize => {
-                                history_reset.queue_bytes(&frame.payload, &mut output);
+                                history_reset.queue_bytes(&frame.payload, &mut output, now);
                             }
                             proto::server::VIEW if !propagate_resize => {
                                 if !output_batch.is_empty() {
-                                    history_reset.queue_bytes(&output_batch, &mut output);
+                                    history_reset.queue_bytes(&output_batch, &mut output, now);
                                     output_batch.clear();
                                 }
-                                history_reset.queue_view(
-                                    &frame.payload,
-                                    &mut output,
-                                    Instant::now(),
-                                )?;
+                                history_reset.queue_view(&frame.payload, &mut output, now)?;
                             }
                             proto::server::OUTPUT => {
                                 output_batch.extend_from_slice(&frame.payload);
@@ -613,7 +612,7 @@ pub fn run(
                         }
                     }
                     if !output_batch.is_empty() {
-                        history_reset.queue_bytes(&output_batch, &mut output);
+                        history_reset.queue_bytes(&output_batch, &mut output, now);
                     }
                 }
                 Err(ref error)
@@ -752,7 +751,7 @@ mod history_reset_tests {
     use crate::server::SendQueue;
     use crate::synchronized_output::SynchronizedOutput;
     use pterm_proto as proto;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn drain_socket(queue: &mut SendQueue) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -778,7 +777,7 @@ mod history_reset_tests {
         let mut output = SynchronizedOutput::default();
         let mut socket = SendQueue::default();
         let events = decoder.decode(b"key\x1b]51;pterm-input-origin;-40;3\x07\x1b[<4;5;31M");
-        queue_managed_input(events, &mut reset, &mut output, &mut socket);
+        queue_managed_input(events, &mut reset, &mut output, &mut socket, Duration::ZERO);
         let frames =
             proto::decode_frames(&mut drain_socket(&mut socket), proto::MAX_CLIENT_PAYLOAD)
                 .unwrap();
@@ -805,7 +804,7 @@ mod history_reset_tests {
         let mut output = SynchronizedOutput::default();
         let mut socket = SendQueue::default();
         reset
-            .queue_view(b"\x01screen", &mut output, Instant::now())
+            .queue_view(b"\x01screen", &mut output, Duration::ZERO)
             .unwrap();
         queue_managed_input(
             vec![InputEvent::Origin {
@@ -815,6 +814,7 @@ mod history_reset_tests {
             &mut reset,
             &mut output,
             &mut socket,
+            Duration::ZERO,
         );
         let frames =
             proto::decode_frames(&mut drain_socket(&mut socket), proto::MAX_CLIENT_PAYLOAD)
@@ -827,11 +827,11 @@ mod history_reset_tests {
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         reset
-            .queue_view(b"\x01history", &mut output, Instant::now())
+            .queue_view(b"\x01history", &mut output, Duration::ZERO)
             .unwrap();
         assert_eq!(drain(&mut output), HISTORY_RESET_REQUEST);
         reset
-            .queue_view(b"\x00screen", &mut output, Instant::now())
+            .queue_view(b"\x00screen", &mut output, Duration::ZERO)
             .unwrap();
         assert!(output.is_empty());
         let mut keyboard = b"before".to_vec();
@@ -839,7 +839,7 @@ mod history_reset_tests {
         keyboard.extend_from_slice(b"after");
         let mut forwarded = Vec::new();
         for part in keyboard.chunks(2) {
-            forwarded.extend(reset.input(part, &mut output));
+            forwarded.extend(reset.input(part, &mut output, Duration::ZERO));
         }
         assert_eq!(forwarded, b"beforeafter");
         assert_eq!(
@@ -855,13 +855,13 @@ mod history_reset_tests {
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         reset
-            .queue_view(b"\x01old", &mut output, Instant::now())
+            .queue_view(b"\x01old", &mut output, Duration::ZERO)
             .unwrap();
         reset
-            .queue_view(b"\x01new", &mut output, Instant::now())
+            .queue_view(b"\x01new", &mut output, Duration::ZERO)
             .unwrap();
         assert_eq!(drain(&mut output), HISTORY_RESET_REQUEST);
-        reset.input(HISTORY_RESET_ACK, &mut output);
+        reset.input(HISTORY_RESET_ACK, &mut output, Duration::ZERO);
         assert_eq!(
             drain(&mut output),
             b"\x1b[3Jnew\x1b]51;pterm-view-ready\x07"
@@ -873,15 +873,18 @@ mod history_reset_tests {
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         reset
-            .queue_view(b"\x01screen", &mut output, Instant::now())
+            .queue_view(b"\x01screen", &mut output, Duration::ZERO)
             .unwrap();
-        assert_eq!(reset.input(b"\x1b[Ahello", &mut output), b"\x1b[Ahello");
-        assert!(reset.queue_view(&[], &mut output, Instant::now()).is_err());
+        assert_eq!(
+            reset.input(b"\x1b[Ahello", &mut output, Duration::ZERO),
+            b"\x1b[Ahello"
+        );
+        assert!(reset.queue_view(&[], &mut output, Duration::ZERO).is_err());
     }
 
     #[test]
     fn reset_expires_at_the_original_deadline_after_replacement() {
-        let start = Instant::now();
+        let start = Duration::from_secs(7);
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         reset.queue_view(b"\x01old", &mut output, start).unwrap();
@@ -898,7 +901,7 @@ mod history_reset_tests {
 
     #[test]
     fn completed_ack_clears_the_deadline_and_next_reset_gets_a_fresh_one() {
-        let start = Instant::now();
+        let start = Duration::from_secs(7);
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         reset
@@ -908,13 +911,17 @@ mod history_reset_tests {
 
         let split = HISTORY_RESET_ACK.len() - 1;
         assert!(reset
-            .input(&HISTORY_RESET_ACK[..split], &mut output)
+            .input(&HISTORY_RESET_ACK[..split], &mut output, start)
             .is_empty());
         assert!(reset.waiting());
         assert_eq!(reset.pending_bytes(), 7);
         assert!(output.is_empty());
         assert!(reset
-            .input(&HISTORY_RESET_ACK[split..], &mut output)
+            .input(
+                &HISTORY_RESET_ACK[split..],
+                &mut output,
+                start + Duration::from_secs(1)
+            )
             .is_empty());
         assert!(!reset.waiting());
         assert_eq!(reset.pending_bytes(), 0);
@@ -932,7 +939,7 @@ mod history_reset_tests {
 
     #[test]
     fn ordinary_or_invalid_views_do_not_start_reset_waiting() {
-        let now = Instant::now();
+        let now = Duration::ZERO;
         let mut reset = HistoryReset::default();
         let mut output = SynchronizedOutput::default();
         assert!(reset.queue_view(&[], &mut output, now).is_err());

@@ -2,7 +2,7 @@
 //! consumers may still split a completed update. Never change the byte stream.
 use crate::server::SendQueue;
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MAX_UPDATE_BYTES: usize = 256 * 1024;
 const MAX_HOLD: Duration = Duration::from_millis(25);
@@ -31,15 +31,12 @@ pub(crate) struct SynchronizedOutput {
     osc: bool,
     active: bool,
     bypass: bool,
-    since: Option<Instant>,
+    since: Option<Duration>,
 }
 
 impl SynchronizedOutput {
-    pub(crate) fn push(&mut self, bytes: &[u8]) {
-        self.push_at(bytes, Instant::now());
-    }
-
-    fn push_at(&mut self, bytes: &[u8], now: Instant) {
+    /// All timestamps are elapsed time from the start of this bridge.
+    pub(crate) fn push(&mut self, bytes: &[u8], now: Duration) {
         self.expire(now);
         // Accumulate ordinary bytes too, so this does not turn plain output
         // into one allocation/write per byte.
@@ -145,10 +142,10 @@ impl SynchronizedOutput {
         }
     }
 
-    pub(crate) fn expire(&mut self, now: Instant) {
+    pub(crate) fn expire(&mut self, now: Duration) {
         if self
             .since
-            .is_some_and(|since| now.duration_since(since) >= MAX_HOLD)
+            .is_some_and(|since| now.saturating_sub(since) >= MAX_HOLD)
         {
             self.flush();
         }
@@ -166,11 +163,11 @@ impl SynchronizedOutput {
         self.since = None;
     }
 
-    pub(crate) fn poll_timeout(&self, timeout: i32, now: Instant) -> i32 {
+    pub(crate) fn poll_timeout(&self, timeout: i32, now: Duration) -> i32 {
         let Some(since) = self.since else {
             return timeout;
         };
-        let remaining = MAX_HOLD.saturating_sub(now.duration_since(since));
+        let remaining = MAX_HOLD.saturating_sub(now.saturating_sub(since));
         let millis = remaining.as_nanos().div_ceil(1_000_000) as i32;
         if timeout < 0 {
             millis
@@ -217,7 +214,7 @@ mod tests {
 
     #[test]
     fn every_fragment_size_preserves_one_completed_update() {
-        let now = Instant::now();
+        let now = Duration::from_secs(5);
         let mut update = BEGIN.to_vec();
         update.extend_from_slice(b"\x1b[23;19H\xff\x00\xc3\xa9\x1b[?25hhello");
         update.extend_from_slice(END);
@@ -225,7 +222,7 @@ mod tests {
             let mut output = SynchronizedOutput::default();
             let mut writes = Vec::new();
             for part in update.chunks(size) {
-                output.push_at(part, now);
+                output.push(part, now);
                 writes.extend(drain(&mut output));
             }
             assert_eq!(writes, vec![update.clone()], "chunk size {size}");
@@ -236,7 +233,7 @@ mod tests {
     fn ordinary_output_and_unrelated_escape_sequences_do_not_wait() {
         let mut output = SynchronizedOutput::default();
         let bytes = b"prompt\x1b[31mred\x1b[0m\x1b[2;3H\xff\x00";
-        output.push(bytes);
+        output.push(bytes, Duration::ZERO);
         assert_eq!(drain(&mut output).concat(), bytes);
         assert!(!output.holding());
     }
@@ -249,7 +246,7 @@ mod tests {
             bytes.extend_from_slice(b"data\x1b\\");
             let mut output = SynchronizedOutput::default();
             for chunk in bytes.chunks(1) {
-                output.push(chunk);
+                output.push(chunk, Duration::ZERO);
             }
             assert_eq!(drain(&mut output).concat(), bytes);
             assert!(!output.active);
@@ -258,39 +255,39 @@ mod tests {
 
     #[test]
     fn timeout_is_not_extended_by_data_or_repeated_begin() {
-        let now = Instant::now();
+        let now = Duration::from_secs(5);
         let mut output = SynchronizedOutput::default();
-        output.push_at(BEGIN, now);
-        output.push_at(BEGIN, now + MAX_HOLD / 2);
-        output.push_at(b"still drawing", now + MAX_HOLD / 2);
+        output.push(BEGIN, now);
+        output.push(BEGIN, now + MAX_HOLD / 2);
+        output.push(b"still drawing", now + MAX_HOLD / 2);
         assert!(drain(&mut output).is_empty());
         output.expire(now + MAX_HOLD);
         let mut expected = BEGIN.repeat(2);
         expected.extend_from_slice(b"still drawing");
         assert_eq!(drain(&mut output).concat(), expected);
-        output.push_at(b"no closing delimiter", now + MAX_HOLD);
+        output.push(b"no closing delimiter", now + MAX_HOLD);
         assert_eq!(drain(&mut output).concat(), b"no closing delimiter");
-        output.push_at(END, now + MAX_HOLD);
+        output.push(END, now + MAX_HOLD);
         assert_eq!(drain(&mut output).concat(), END);
-        output.push_at(BEGIN, now + MAX_HOLD);
+        output.push(BEGIN, now + MAX_HOLD);
         assert!(drain(&mut output).is_empty());
     }
 
     #[test]
     fn size_limit_and_timeout_preserve_all_bytes_and_resume() {
-        let now = Instant::now();
+        let now = Duration::from_secs(5);
         let mut bytes = BEGIN.to_vec();
         bytes.extend(vec![b'x'; MAX_UPDATE_BYTES * 2]);
         bytes.extend_from_slice(END);
         let mut output = SynchronizedOutput::default();
         let mut actual = Vec::new();
         for part in bytes.chunks(7919) {
-            output.push_at(part, now);
+            output.push(part, now);
             assert!(output.held.len() < MAX_UPDATE_BYTES);
             actual.extend(drain(&mut output).concat());
         }
         assert_eq!(actual, bytes);
-        output.push_at(BEGIN, now);
+        output.push(BEGIN, now);
         assert!(drain(&mut output).is_empty());
         output.flush();
         assert_eq!(drain(&mut output).concat(), BEGIN);
@@ -299,12 +296,12 @@ mod tests {
     #[test]
     fn incomplete_prefix_is_bounded_and_transparent() {
         for split in 1..BEGIN.len() {
-            let now = Instant::now();
+            let now = Duration::from_secs(5);
             let mut output = SynchronizedOutput::default();
-            output.push_at(&BEGIN[..split], now);
+            output.push(&BEGIN[..split], now);
             output.expire(now + MAX_HOLD);
             let mut actual = drain(&mut output).concat();
-            output.push_at(&BEGIN[split..], now + MAX_HOLD);
+            output.push(&BEGIN[split..], now + MAX_HOLD);
             output.flush();
             actual.extend(drain(&mut output).concat());
             assert_eq!(actual, BEGIN);
@@ -323,7 +320,7 @@ mod tests {
         bytes.extend_from_slice(b"unfinished\x1b[");
         let mut output = SynchronizedOutput::default();
         for part in bytes.chunks(31) {
-            output.push(part);
+            output.push(part, Duration::ZERO);
             output.flush();
         }
         let mut actual = Vec::new();
@@ -349,10 +346,10 @@ mod tests {
             let mut output = SynchronizedOutput::default();
             let mut bytes = prefix.to_vec();
             bytes.extend_from_slice(BEGIN);
-            output.push(&bytes);
+            output.push(&bytes, Duration::ZERO);
             assert_eq!(drain(&mut output).concat(), prefix);
             assert!(output.active);
-            output.push(END);
+            output.push(END, Duration::ZERO);
             assert_eq!(drain(&mut output).concat(), [BEGIN, END].concat());
         }
         for opener in *b"P_^X" {
@@ -360,7 +357,7 @@ mod tests {
             let mut bytes = vec![0x1b, opener, 7];
             bytes.extend_from_slice(BEGIN);
             bytes.extend_from_slice(b"\x1b\\");
-            output.push(&bytes);
+            output.push(&bytes, Duration::ZERO);
             assert_eq!(drain(&mut output).concat(), bytes);
             assert!(!output.active);
         }
@@ -368,10 +365,19 @@ mod tests {
 
     #[test]
     fn poll_uses_remaining_deadline() {
-        let now = Instant::now();
+        let now = Duration::from_secs(5);
         let mut output = SynchronizedOutput::default();
-        output.push_at(BEGIN, now);
-        assert_eq!(output.poll_timeout(-1, now + Duration::from_millis(24)), 1);
+        output.push(BEGIN, now);
+        let deadline = now + MAX_HOLD;
+        let just_before = deadline - Duration::from_nanos(1);
         assert_eq!(output.poll_timeout(0, now), 0);
+        assert_eq!(output.poll_timeout(5, now), 5);
+        assert_eq!(output.poll_timeout(-1, just_before), 1);
+        output.expire(just_before);
+        assert!(output.holding());
+        assert_eq!(output.poll_timeout(-1, deadline), 0);
+        output.expire(deadline);
+        assert_eq!(drain(&mut output).concat(), BEGIN);
+        assert_eq!(output.poll_timeout(-1, deadline), -1);
     }
 }

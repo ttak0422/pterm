@@ -1,0 +1,2 @@
+# Known deslop-please findings. Remove entries as they are resolved.
+time-in-test tests.measure_managed_views.measure

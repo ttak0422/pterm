@@ -1,0 +1,14 @@
+# Known deslop-please findings. Remove entries as they are resolved.
+time-in-test pterm::accept_child
+time-in-test pterm::bridge_and_query_reject_oversized_response_headers_without_payload
+time-in-test pterm::bridge_keeps_input_and_resize_responsive_with_stopped_stdout
+time-in-test pterm::bridge_keeps_tui_alive_under_terminal_output_backpressure
+time-in-test pterm::bridge_writes_regular_file_stdout_and_restores_flags
+time-in-test pterm::managed_bridge_bounds_hello_ack_wait_for_an_old_daemon
+time-in-test pterm::server::tests::blocked_pty_input_is_bounded_and_does_not_block_queries
+time-in-test pterm::server::tests::child_exit_drains_final_output_before_exit_frame
+time-in-test pterm::server::tests::history_replay_sent_once_before_initial_snapshot
+time-in-test pterm::server::tests::read_frames_until
+time-in-test pterm::server::tests::resize_does_not_drop_queued_diagnostic_response
+time-in-test pterm::server::tests::resize_during_output_backlog_keeps_frame_stream_valid
+time-in-test pterm::session::tests::measure_incremental_view_updates

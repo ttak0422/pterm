@@ -45,16 +45,15 @@ impl ManagedInput {
     }
 
     pub(crate) fn has_pending(&self) -> bool {
-        !self.scanner.pending.is_empty()
+        self.scanner.has_pending()
     }
 
     pub(crate) fn flush_pending(&mut self) -> Vec<InputEvent> {
-        let pending = self.scanner.flush_pending();
-        if pending.is_empty() {
-            Vec::new()
-        } else {
-            vec![InputEvent::Bytes(pending)]
-        }
+        self.scanner
+            .take_pending()
+            .map(InputEvent::Bytes)
+            .into_iter()
+            .collect()
     }
 }
 
@@ -127,6 +126,10 @@ struct Scanner {
 }
 
 impl Scanner {
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     fn observe_delimiter(&mut self, byte: u8) {
         let delimiter = if self.in_paste {
             PASTE_END
@@ -159,7 +162,7 @@ impl Scanner {
             let was_paste = self.in_paste;
             self.observe_delimiter(byte);
             if was_paste || self.in_paste {
-                for pending in self.flush_pending() {
+                for pending in self.pending.drain(..) {
                     Self::push_byte(&mut tokens, pending);
                 }
                 Self::push_byte(&mut tokens, byte);
@@ -177,7 +180,7 @@ impl Scanner {
                 if self.pending.starts_with(prefix) {
                     let last = *self.pending.last().unwrap();
                     if target.terminator(last) {
-                        tokens.push(Token::Candidate(self.flush_pending()));
+                        tokens.push(Token::Candidate(std::mem::take(&mut self.pending)));
                         break;
                     }
                     if self.pending.len() < MAX_PENDING && target.body_byte(last) {
@@ -192,12 +195,14 @@ impl Scanner {
         tokens
     }
 
-    fn flush_pending(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.pending)
+    /// A timeout releases only an incomplete sequence. Preserve the paste delimiter state.
+    fn take_pending(&mut self) -> Option<Vec<u8>> {
+        self.has_pending()
+            .then(|| std::mem::take(&mut self.pending))
     }
 
     fn passthrough(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut output = self.flush_pending();
+        let mut output = std::mem::take(&mut self.pending);
         for &byte in bytes {
             self.observe_delimiter(byte);
         }
@@ -281,11 +286,11 @@ impl MouseInput {
     }
 
     pub(crate) fn has_pending(&self) -> bool {
-        !self.scanner.pending.is_empty()
+        self.scanner.has_pending()
     }
 
     pub(crate) fn flush_pending(&mut self) -> Vec<u8> {
-        self.scanner.flush_pending()
+        self.scanner.take_pending().unwrap_or_default()
     }
 
     pub(crate) fn transform(
