@@ -106,6 +106,11 @@ set `PTERM_SOCKET_DIR` to that directory for the agent.
 
 The Lua module also exports functions for programmatic use: `open`, `attach`, `detach`, `list`, `kill`, `kill_exact`, `redraw`, `dump`.
 
+Both `:Pterm attach dev` and `require("pterm").attach("dev")` focus the existing
+terminal buffer when this editor is already connected. This preserves the
+bridge and your reading position. To reconnect with a fresh bridge, call
+`require("pterm").detach("dev")` before attaching again. The shell keeps running.
+
 ### Shared-session window size
 
 The most recently focused pterm window chooses the shared session's terminal

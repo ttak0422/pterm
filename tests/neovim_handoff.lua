@@ -41,6 +41,10 @@ local ok, err = xpcall(function()
 	assert(vim.api.nvim_get_current_buf() == buf, "repeat attach replaced the terminal buffer")
 
 	local channel = vim.api.nvim_get_option_value("channel", { buf = buf })
+	vim.api.nvim_set_current_buf(original)
+	pterm.attach(name)
+	assert(vim.api.nvim_get_current_buf() == buf, "Lua attach replaced the terminal buffer")
+	assert(vim.api.nvim_get_option_value("channel", { buf = buf }) == channel, "Lua attach replaced the bridge")
 	assert(vim.fn.chansend(channel, "from-neovim\r") > 0, "terminal channel closed")
 	assert(
 		vim.wait(5000, function()

@@ -8,6 +8,7 @@ local expected_socket_dir
 local expected_shell
 local last_command
 local last_terminal_command
+local last_terminal_exit
 local resize_requests = {}
 local complete_resizes = true
 local mouse_key_listener
@@ -24,15 +25,18 @@ end
 -- selene: allow(incorrect_standard_library_use)
 vim.fn.jobstart = function(cmd, opts)
 	last_command = cmd
-	if opts.term then
-		last_terminal_command = cmd
-	end
 	if expected_socket_dir then
 		assert(opts.env and opts.env.PTERM_SOCKET_DIR == expected_socket_dir, "job uses the wrong socket directory")
 		assert(opts.env.SHELL == expected_shell, "job ignores the configured shell")
 	end
 	next_job = next_job + 1
 	local job = next_job
+	if opts.term then
+		last_terminal_command = cmd
+		last_terminal_exit = function()
+			opts.on_exit(job, 0, "exit")
+		end
+	end
 	if cmd[2] == "resize" then
 		resize_requests[#resize_requests + 1] = {
 			job = job,
@@ -100,6 +104,33 @@ vim.wait(10)
 local socket_root = vim.fn.tempname()
 vim.fn.mkdir(socket_root .. "/custom", "p")
 vim.fn.writefile({}, socket_root .. "/custom/socket")
+check("a delayed bridge exit cannot close a reattached session", function()
+	pterm.setup({ socket_dir = socket_root, auto_redraw = false })
+	pterm.attach("custom")
+	local old_exit = assert(last_terminal_exit, "missing first bridge exit handler")
+	pterm.detach("custom")
+	pterm.attach("custom")
+	local buf = vim.api.nvim_get_current_buf()
+	local new_exit = assert(last_terminal_exit, "missing replacement bridge exit handler")
+	assert(new_exit ~= old_exit, "detach did not start a fresh bridge on the next attach")
+	old_exit()
+	local drained = false
+	vim.schedule(function()
+		drained = true
+	end)
+	assert(
+		vim.wait(1000, function()
+			return drained
+		end),
+		"old exit handler did not drain"
+	)
+	assert(pterm.is_connected("custom") and vim.api.nvim_buf_is_valid(buf), "old exit removed the new bridge")
+	pterm.attach("custom")
+	assert(last_terminal_exit == new_exit, "repeat Lua attach restarted the bridge")
+	assert(vim.api.nvim_get_current_buf() == buf, "repeat Lua attach replaced the terminal buffer")
+end)
+pterm.detach("custom")
+
 check("configured socket directory and shell reach every subprocess", function()
 	local inherited_socket_dir = vim.env.PTERM_SOCKET_DIR
 	local inherited_shell = vim.env.SHELL
